@@ -108,6 +108,13 @@ export async function track_detail(raw_id: string) {
 	return { track, redirected_from: id === raw_id ? null : raw_id, credits: await track_credits(db, id), service_ids: service_ids ?? null, youtube_uploads, media, reports, research, audit };
 }
 
+/** List rows of these tracks, in no particular order; redirected and missing ids are left out. */
+export async function track_summaries(ids: readonly string[]) {
+	if (ids.length === 0) return [];
+	return db.select(track_summary).from(tracks_table).leftJoin(albums_table, eq(albums_table.id, tracks_table.album_id))
+		.where(inArray(tracks_table.id, [...ids]));
+}
+
 /** The other YouTube uploads a track keeps, and which were found dead. */
 function youtube_uploads_of(track_id: string) {
 	return db.select({ youtube_id: track_youtube_ids_table.youtube_id, unavailable_at: track_youtube_ids_table.unavailable_at, created_at: track_youtube_ids_table.created_at })

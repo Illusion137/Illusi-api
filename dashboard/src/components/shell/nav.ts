@@ -9,6 +9,8 @@ export const NAV: NavGroup[] = [
 		items: [
 			{ href: '/tracks', label: 'Tracks', key: 'tracks' },
 			{ href: '/review', label: 'Review', key: 'review' },
+			{ href: '/duplicates', label: 'Duplicates', key: 'duplicates' },
+			{ href: '/coverage', label: 'Coverage', key: 'coverage' },
 			{ href: '/backpack', label: 'Backpack', key: 'backpack' }
 		]
 	},

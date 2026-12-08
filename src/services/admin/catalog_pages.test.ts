@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import { downsample } from './catalog_pages';
 
 vi.mock('../../db', () => ({ db: {} }));
 vi.mock('../animated_artwork', () => ({ process_album: vi.fn() }));
-
-const { downsample } = await import('./catalog_pages');
 
 describe('downsample', () => {
 	it('keeps short curves and nulls as they are', () => {

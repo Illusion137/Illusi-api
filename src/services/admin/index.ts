@@ -9,6 +9,8 @@ import {
 	audit_query_schema, backpack_overview, backpack_query_schema, list_audit, remove_media, search_tracks, service_ids_batch, service_ids_batch_schema, service_ids_detail, track_detail,
 	tracks_query_schema
 } from './catalog';
+import { coverage_list, coverage_query_schema, coverage_summary } from './coverage';
+import { duplicates_query_schema, find_duplicates } from './duplicates';
 import { credits_body_schema, entity_search_schema, search_albums, search_artists, update_track_credits } from './credits';
 import { backups_overview } from './backups';
 import { admin_events } from './events';
@@ -17,7 +19,7 @@ import { album_page, artist_page, check_album_animated_artwork, track_insight } 
 import { resolve, resolve_query_schema } from './resolve';
 import { admin_update_entity, parse_entity_patch, resolve_table } from './entities';
 import { list_log_files, logs_query_schema, read_logs } from './logs';
-import { merge_tracks, merge_tracks_schema } from './merge';
+import { merge_entities, merge_entities_schema, merge_tracks, merge_tracks_schema } from './merge';
 import { apply_body_schema, apply_review, dismiss_review, list_query_schema, list_review } from './review';
 import { system_status } from './status';
 import { delete_row, get_row, insert_row, list_rows, list_tables, preview_delete, preview_row, row_insert_schema, row_patch_schema, rows_query_schema, update_row } from './tables';
@@ -96,6 +98,20 @@ admin_router.get('/artists/:id', async (req, res) => {
 	res.json(await artist_page(entity_id(req.params.id), require_user(req).id));
 });
 
+admin_router.get('/coverage', async (req, res) => {
+	res.json(await coverage_summary(parse_query(coverage_query_schema, req.query).user_id));
+});
+
+admin_router.get('/coverage/:gap', async (req, res) => {
+	const list = await coverage_list(req.params.gap, parse_query(coverage_query_schema, req.query));
+	if (!list) throw new HttpError(404, 'unknown gap');
+	res.json(list);
+});
+
+admin_router.get('/duplicates', async (req, res) => {
+	res.json(await find_duplicates(parse_query(duplicates_query_schema, req.query)));
+});
+
 admin_router.get('/resolve', async (req, res) => {
 	res.json(await resolve(parse_query(resolve_query_schema, req.query).q));
 });
@@ -171,6 +187,11 @@ admin_router.get('/tracks', async (req, res) => {
 admin_router.post('/tracks/merge', async (req, res) => {
 	const admin = require_user(req);
 	res.json(await merge_tracks(parse_body(merge_tracks_schema, req.body), admin.id));
+});
+
+admin_router.post('/entities/merge', async (req, res) => {
+	const admin = require_user(req);
+	res.json(await merge_entities(parse_body(merge_entities_schema, req.body), admin.id));
 });
 
 admin_router.get('/tracks/:id', async (req, res) => {
