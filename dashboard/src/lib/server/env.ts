@@ -4,6 +4,11 @@ import { z } from 'zod';
 const schema = z.object({
 	/** The API as the dashboard's server reaches it, `/api/v1` included (compose: http://api:3000/api/v1). */
 	ILLUSI_API_URL: z.string().url().default('http://127.0.0.1:3000/api/v1').transform(url => url.replace(/\/+$/u, '')),
+	/**
+	 * The API as browsers reach it, `/api/v1` included (https://<DOMAIN>/api/v1). Media and animated covers stream from
+	 * here: nginx serves those files, which the API only points it at. Defaults to ILLUSI_API_URL.
+	 */
+	ILLUSI_PUBLIC_API_URL: z.string().url().optional().transform(url => url?.replace(/\/+$/u, '')),
 	/** Seals the session cookie (at least 32 characters). */
 	DASHBOARD_SESSION_SECRET: z.string().min(32),
 	/** Off only for local development over plain http. */

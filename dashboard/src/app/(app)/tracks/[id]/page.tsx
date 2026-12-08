@@ -6,6 +6,10 @@ import { ServiceIds, short_id } from '@/components/entity/entity';
 import { Empty, KV, Mark, Mono, Panel } from '@/components/kit/kit';
 import { Ago } from '@/components/kit/time';
 import { MergeTray } from '@/components/tracks/merge_tray';
+import { Cover } from '@/components/entity/artwork';
+import { ArtworkPanel, ItunesPanel, ListenPanel, LyricsPanel, track_art } from '@/components/track/insight_panels';
+import type { TrackInsight } from '@/components/track/insight_panels';
+import { PlaybackProvider } from '@/components/track/playback';
 import { api } from '@/lib/server/api';
 import { datetime } from '@/lib/format';
 import { track_length } from '@/lib/format_media';
@@ -21,16 +25,21 @@ export async function generateMetadata({ params }: PageProps<'/tracks/[id]'>): P
 
 export default async function TrackPage({ params }: PageProps<'/tracks/[id]'>) {
 	const { id } = await params;
-	const d = await api<TrackDetail>(`/admin/tracks/${encodeURIComponent(id)}`);
+	const [d, insight] = await Promise.all([
+		api<TrackDetail>(`/admin/tracks/${encodeURIComponent(id)}`),
+		api<TrackInsight>(`/admin/tracks/${encodeURIComponent(id)}/insight`)
+	]);
 	if (d.track.id !== id) redirect(`/tracks/${d.track.id}`);
+	const resource = insight.view.resource_id ?? d.media[0]?.resource_id ?? null;
 	const t = d.track;
 	const sids = d.service_ids ?? {};
 	const primary_album = d.credits?.albums.find(a => a.primary);
 
 	return (
-		<>
+		<PlaybackProvider src={resource ? `/api/stream/media/${resource}` : null} duration_ms={t.duration_ms ?? 0}>
 			<nav className="mb-2 text-[12px] text-muted-foreground"><Link href="/tracks" className="hover:text-foreground">Tracks</Link> / <Mono>{short_id(t.id)}</Mono></nav>
-			<div className="mb-6 flex flex-wrap items-start gap-4">
+			<div className="mb-6 flex flex-wrap items-end gap-5">
+				<Cover thumbnails={track_art(insight)} animated={insight.view.album?.animated_artwork} size={120} rounded="rounded-lg" />
 				<div className="min-w-0 flex-1">
 					<h1 className="text-[22px] font-semibold tracking-[-0.01em]">{t.title}</h1>
 					<div className="mt-0.5 text-muted-foreground">
@@ -42,12 +51,17 @@ export default async function TrackPage({ params }: PageProps<'/tracks/[id]'>) {
 						{t.backpacked && <Mark tone="warn">backpacked {t.backpacked_at && <Ago value={t.backpacked_at} />}</Mark>}
 						{t.imported && <Mark tone="idle">imported</Mark>}
 						{d.redirected_from && <Mark tone="idle">redirected from {short_id(d.redirected_from)}</Mark>}
+						<span className="text-[12px] text-muted-foreground">{insight.usage.plays.toLocaleString()} plays · in {insight.usage.listeners} librar{insight.usage.listeners === 1 ? 'y' : 'ies'}</span>
 					</div>
 				</div>
 				<TrackActions track={t} />
 			</div>
 			<MergeTray current_id={t.id} />
 			<div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+				<ListenPanel insight={insight} duration_ms={t.duration_ms ?? 0} />
+				<LyricsPanel insight={insight} />
+				<ArtworkPanel insight={insight} />
+				<ItunesPanel insight={insight} />
 				<Panel title="Overview">
 					<KV rows={[
 						['Id', <Mono key="i">{t.id}</Mono>],
@@ -148,6 +162,6 @@ export default async function TrackPage({ params }: PageProps<'/tracks/[id]'>) {
 					<AuditTable items={d.audit} />
 				</Panel>
 			</div>
-		</>
+		</PlaybackProvider>
 	);
 }

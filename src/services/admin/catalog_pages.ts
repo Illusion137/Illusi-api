@@ -2,7 +2,8 @@ import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { db } from '../../db';
 import {
 	album_animated_artwork_table, album_tracks_table, albums_table, artist_albums_table, artist_release_checks_table, audit_log_table,
-	service_ids_table, similar_artists_table, track_lyrics_table, track_play_counts_table, tracks_artists_table, tracks_table, user_tracks_table, users_table
+	service_ids_table, similar_artists_table, track_alignment_table, track_lyrics_lookups_table, track_lyrics_table, track_play_counts_table,
+	track_sample_lookups_table, track_vocals_table, tracks_artists_table, tracks_table, user_tracks_table, users_table
 } from '../../db/schema';
 import { HttpError } from '../../core/http';
 import { resolve_redirect } from '../../core/redirects';
@@ -118,5 +119,65 @@ export async function artist_page(raw_id: string, admin_id: string) {
 		similar: in_order(similar_ids, similar).map(a => ({ id: a.id, name: a.name, thumbnails: a.thumbnails, track_count: a.track_count })),
 		release_checks: checks,
 		audit
+	};
+}
+
+/** At most `n` points of a curve, each the max of the values it covers (peaks survive). */
+export function downsample(values: readonly number[] | null, n: number): number[] | null {
+	if (!values || values.length === 0) return values ? [] : null;
+	if (values.length <= n) return [...values];
+	const out: number[] = [];
+	const step = values.length / n;
+	for (let i = 0; i < n; i++) {
+		let max = 0;
+		for (let j = Math.floor(i * step); j < Math.min(values.length, Math.floor((i + 1) * step)); j++) max = Math.max(max, values[j]);
+		out.push(max);
+	}
+	return out;
+}
+
+const CURVE_POINTS = 600;
+
+/** What the catalog knows about a track beyond its row: the view, analysis, every lyrics version, who plays it. */
+export async function track_insight(raw_id: string, admin_id: string) {
+	const id = await resolve_redirect(db, raw_id);
+	const view = (await track_views(db, admin_id, [id])).get(id);
+	if (!view) throw new HttpError(404, 'track not found');
+	const [[vocals], [alignment], lyrics, lyrics_lookups, sample_lookups, [usage]] = await Promise.all([
+		db.select().from(track_vocals_table).where(eq(track_vocals_table.track_id, id)),
+		db.select({
+			resource_id: track_alignment_table.resource_id, status: track_alignment_table.status, attempts: track_alignment_table.attempts,
+			attempted_at: track_alignment_table.attempted_at, model: track_alignment_table.model, duration_ms: track_alignment_table.duration_ms,
+			words: track_alignment_table.words, word_times: track_alignment_table.word_times, repeats: track_alignment_table.repeats
+		}).from(track_alignment_table).where(eq(track_alignment_table.track_id, id)),
+		db.select({
+			id: track_lyrics_table.id, service: track_lyrics_table.service, sync_type: track_lyrics_table.sync_type, format: track_lyrics_table.format,
+			raw_content: track_lyrics_table.raw_content, parser_version: track_lyrics_table.parser_version, source_user_id: track_lyrics_table.source_user_id,
+			source_username: users_table.username, created_at: track_lyrics_table.created_at, modified_at: track_lyrics_table.modified_at
+		}).from(track_lyrics_table).leftJoin(users_table, eq(users_table.id, track_lyrics_table.source_user_id))
+			.where(eq(track_lyrics_table.track_id, id)).orderBy(desc(track_lyrics_table.modified_at)),
+		db.select().from(track_lyrics_lookups_table).where(eq(track_lyrics_lookups_table.track_id, id)),
+		db.select().from(track_sample_lookups_table).where(eq(track_sample_lookups_table.track_id, id)),
+		db.select({
+			plays: sql<number>`coalesce((select p.plays from ${track_play_counts_table} p where p.track_id = ${id}), 0)::int`,
+			listeners: sql<number>`(select count(*) from ${user_tracks_table} u where u.track_id = ${id} and not u.deleted)::int`
+		}).from(sql`(select 1) as one`)
+	]);
+	return {
+		view: { ...view, user: undefined },
+		usage: usage ?? { plays: 0, listeners: 0 },
+		analysis: vocals
+			? {
+					resource_id: vocals.resource_id, status: vocals.status, attempts: vocals.attempts, attempted_at: vocals.attempted_at, model: vocals.model,
+					duration_ms: vocals.duration_ms, voice: downsample(vocals.voice, CURVE_POINTS), segments: vocals.segments,
+					rhythm_bpm: vocals.rhythm_bpm, rhythm_confidence: vocals.rhythm_confidence, beats: vocals.beats,
+					grid_beats: vocals.grid_beats, downbeats: vocals.downbeats, words: vocals.words, word_times: vocals.word_times,
+					speech: downsample(vocals.speech, CURVE_POINTS), models: { vocals: vocals.model, rhythm: vocals.rhythm_model, words: vocals.words_model, speech: vocals.speech_model, beat_grid: vocals.beat_grid_model }
+				}
+			: null,
+		alignment: alignment ?? null,
+		lyrics,
+		lyrics_lookups,
+		sample_lookups
 	};
 }

@@ -13,7 +13,7 @@ import { credits_body_schema, entity_search_schema, search_albums, search_artist
 import { backups_overview } from './backups';
 import { admin_events } from './events';
 import { write_audit } from '../../core/audit';
-import { album_page, artist_page, check_album_animated_artwork } from './catalog_pages';
+import { album_page, artist_page, check_album_animated_artwork, track_insight } from './catalog_pages';
 import { resolve, resolve_query_schema } from './resolve';
 import { admin_update_entity, parse_entity_patch, resolve_table } from './entities';
 import { list_log_files, logs_query_schema, read_logs } from './logs';
@@ -76,6 +76,10 @@ admin_router.get('/status', async (_req, res) => {
 });
 
 admin_router.get('/events', admin_events);
+
+admin_router.get('/tracks/:id/insight', async (req, res) => {
+	res.json(await track_insight(entity_id(req.params.id), require_user(req).id));
+});
 
 admin_router.get('/albums/:id', async (req, res) => {
 	res.json(await album_page(entity_id(req.params.id), require_user(req).id));

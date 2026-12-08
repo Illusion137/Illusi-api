@@ -166,6 +166,7 @@ services:
     profiles: [dashboard]
     environment:
       ILLUSI_API_URL: http://api:3000/api/v1
+      ILLUSI_PUBLIC_API_URL: https://${DOMAIN}/api/v1
       # At least 32 characters (openssl rand -hex 32); the dashboard refuses to start a session without it.
       DASHBOARD_SESSION_SECRET: ${DASHBOARD_SESSION_SECRET:-}
     ports:
