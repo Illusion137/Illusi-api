@@ -488,6 +488,16 @@ export const job_failures_table = pgTable('job_failures_table', {
 	created_at: timestamptz().notNull().defaultNow()
 }, table => [index('job_failures_job_key_idx').on(table.job, table.error_key), index('job_failures_created_at_idx').on(table.created_at)]);
 
+/** The admin SQL console's saved queries, shared by every admin. */
+export const admin_saved_queries_table = pgTable('admin_saved_queries_table', {
+	id: integer().primaryKey().generatedAlwaysAsIdentity(),
+	name: varchar({ length: 120 }).notNull().unique(),
+	description: text(),
+	sql: text().notNull(),
+	created_by: uuid(),
+	...timestamps
+});
+
 export const thumbnails_table = pgTable('thumbnails_table', {
 	id: uuid(),
 	url: varchar({ length: 512 }).primaryKey(),

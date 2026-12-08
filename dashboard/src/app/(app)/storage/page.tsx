@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { DailyStack } from '@/components/charts/daily_stack';
-import { Empty, KV, Mark, Meter, PageHeader, Panel } from '@/components/kit/kit';
+import { Empty, KV, Mark, Meter, PageHeader, Panel, StatTile } from '@/components/kit/kit';
 import { Pager } from '@/components/kit/pager';
 import { Button } from '@/components/ui/button';
 import { api } from '@/lib/server/api';
@@ -33,12 +33,12 @@ export default async function StoragePage({ searchParams }: PageProps<'/storage'
 				actions={<Button asChild size="sm" variant="outline"><Link href={`/storage?kind=${kind.kind}&refresh=1`} prefetch={false}>Rescan</Link></Button>}
 			/>
 			<div className="mb-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-				<Tile label="Disk" value={summary.disk ? `${bytes(summary.disk.free)} free` : '—'} sub={summary.disk ? `of ${bytes(summary.disk.total)}` : 'unknown'}>
+				<StatTile label="Disk" value={summary.disk ? `${bytes(summary.disk.free)} free` : '—'} sub={summary.disk ? `of ${bytes(summary.disk.total)}` : 'unknown'}>
 					{summary.disk && <Meter value={used} tone={used > 0.9 ? 'bad' : used > 0.8 ? 'warn' : 'ok'} />}
-				</Tile>
-				<Tile label="Database" value={bytes(summary.database_bytes)} sub="pg_database_size" />
-				<Tile label="Media on this disk" value={bytes(local)} sub={`${summary.kinds.reduce((a, k) => a + k.local.files, 0).toLocaleString()} files`} />
-				<Tile label="Media bucket" value={summary.remote.configured ? bytes(remote) : 'not configured'} sub={summary.remote.error ? <Mark tone="bad">{summary.remote.error}</Mark> : summary.remote.configured ? `${summary.kinds.reduce((a, k) => a + k.remote.files, 0).toLocaleString()} files${summary.remote.other.files ? `, ${summary.remote.other.files} other` : ''}` : 'media stays on disk'} />
+				</StatTile>
+				<StatTile label="Database" value={bytes(summary.database_bytes)} sub="pg_database_size" />
+				<StatTile label="Media on this disk" value={bytes(local)} sub={`${summary.kinds.reduce((a, k) => a + k.local.files, 0).toLocaleString()} files`} />
+				<StatTile label="Media bucket" value={summary.remote.configured ? bytes(remote) : 'not configured'} sub={summary.remote.error ? <Mark tone="bad">{summary.remote.error}</Mark> : summary.remote.configured ? `${summary.kinds.reduce((a, k) => a + k.remote.files, 0).toLocaleString()} files${summary.remote.other.files ? `, ${summary.remote.other.files} other` : ''}` : 'media stays on disk'} />
 			</div>
 			<div className="mb-4 grid items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
 				<Panel title="Added per day (last 30 days)">
@@ -86,16 +86,5 @@ export default async function StoragePage({ searchParams }: PageProps<'/storage'
 						</>
 					)}
 		</>
-	);
-}
-
-function Tile({ label, value, sub, children }: { label: string; value: React.ReactNode; sub?: React.ReactNode; children?: React.ReactNode }) {
-	return (
-		<div className="rounded-lg border bg-card p-3">
-			<div className="text-[12px] text-muted-foreground">{label}</div>
-			<div className="mt-1 text-[20px] font-medium tabular-nums">{value}</div>
-			{sub && <div className="text-[12px] text-muted-foreground">{sub}</div>}
-			{children && <div className="mt-2">{children}</div>}
-		</div>
 	);
 }

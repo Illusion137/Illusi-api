@@ -30,6 +30,8 @@ export const NAV: NavGroup[] = [
 		label: 'Data',
 		items: [
 			{ href: '/tables', label: 'Tables', key: 'tables' },
+			{ href: '/database', label: 'Database', key: 'database' },
+			{ href: '/sql', label: 'SQL', key: 'sql' },
 			{ href: '/audit', label: 'Audit log', key: 'audit' }
 		]
 	}

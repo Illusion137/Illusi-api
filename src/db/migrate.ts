@@ -5,12 +5,14 @@
  * later release).
  *
  * With MIGRATE_DATABASE_URL set (the table owner), the DATABASE_URL role is created or synced here and granted plain
- * DML on every table; it can't alter the schema and has no BYPASSRLS, so row-level security binds it.
+ * DML on every table; it can't alter the schema and has no BYPASSRLS, so row-level security binds it. The SQL console's
+ * read-only role is synced too (db/console_role.ts).
  */
 import path from 'node:path';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { create_pool } from './index';
+import { create_pool, owner_database_url } from './index';
+import { sync_console_role } from './console_role';
 import { logger } from '../core/log';
 
 const log = logger('migrate');
@@ -61,6 +63,9 @@ async function main() {
 		const app_role = await sync_app_role();
 		await migrate(db, { migrationsFolder: path.resolve(process.env.MIGRATIONS_DIR ?? 'drizzle') });
 		if (app_role) await grant_app_role(app_role);
+		const owner = owner_database_url();
+		// The console is optional: an owner that may not create roles leaves it off instead of failing the deploy.
+		if (owner) await sync_console_role(db.$client, owner).catch((err: unknown) => log.warn('could not sync the SQL console role; the console stays off', err));
 	} finally {
 		await db.$client.query(`select pg_advisory_unlock(${MIGRATE_LOCK})`).catch(() => undefined);
 	}

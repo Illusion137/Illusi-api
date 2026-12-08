@@ -24,6 +24,8 @@ import { merge_entities, merge_entities_schema, merge_tracks, merge_tracks_schem
 import { apply_body_schema, apply_review, dismiss_review, list_query_schema, list_review } from './review';
 import { dismiss_failures, failure_group_schema, failures_query_schema, job_name, job_patch_schema, list_failures, list_jobs, retry_failures, run_job_now, update_job } from './jobs';
 import { system_status } from './status';
+import { activity, database_overview, reset_statements, signal_backend, slow_statements, vacuum_table } from './database';
+import { console_query_schema, delete_saved_query, list_saved_queries, run_console_query, save_query, saved_query_schema } from './sql_console';
 import { delete_orphan_files, fix_missing, is_storage_kind, storage_orphans, storage_summary } from './storage';
 import type { StorageKind } from './storage';
 import { undo_entry, undo_preview } from './undo';
@@ -371,4 +373,61 @@ admin_router.post('/storage/:kind/orphans/delete', async (req, res) => {
 admin_router.post('/storage/:kind/missing/fix', async (req, res) => {
 	const admin = require_user(req);
 	res.json(await fix_missing(storage_kind(req.params.kind), parse_body(storage_files_schema, req.body).files, admin.id));
+});
+
+admin_router.get('/database', async (_req, res) => {
+	res.json(await database_overview());
+});
+
+admin_router.get('/database/statements', async (req, res) => {
+	const { order } = parse_query(z.object({ order: z.enum(['total', 'mean', 'calls']).default('total') }), req.query);
+	res.json(await slow_statements(order));
+});
+
+admin_router.post('/database/statements/reset', async (req, res) => {
+	await reset_statements(require_user(req).id);
+	res.status(204).end();
+});
+
+admin_router.get('/database/activity', async (_req, res) => {
+	res.json({ sessions: await activity() });
+});
+
+admin_router.post('/database/sessions/:pid/:mode', async (req, res) => {
+	const pid = Number(req.params.pid);
+	if (!Number.isInteger(pid) || pid <= 0) throw new HttpError(400, 'invalid pid');
+	if (req.params.mode !== 'cancel' && req.params.mode !== 'terminate') throw new HttpError(404, 'unknown action');
+	res.json(await signal_backend(pid, req.params.mode, require_user(req).id));
+});
+
+admin_router.post('/database/tables/:table/vacuum', async (req, res) => {
+	res.json(await vacuum_table(req.params.table, require_user(req).id));
+});
+
+/** The SQL console: one read-only statement as the console role (secret columns withheld), audited. */
+admin_router.post('/sql', async (req, res) => {
+	res.json(await run_console_query(parse_body(console_query_schema, req.body), require_user(req).id));
+});
+
+admin_router.get('/sql/saved', async (_req, res) => {
+	res.json({ queries: await list_saved_queries() });
+});
+
+admin_router.post('/sql/saved', async (req, res) => {
+	res.status(201).json(await save_query(parse_body(saved_query_schema, req.body), require_user(req).id));
+});
+
+function saved_id(raw: string): number {
+	const id = Number(raw);
+	if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, 'invalid id');
+	return id;
+}
+
+admin_router.put('/sql/saved/:id', async (req, res) => {
+	res.json(await save_query(parse_body(saved_query_schema, req.body), require_user(req).id, saved_id(req.params.id)));
+});
+
+admin_router.delete('/sql/saved/:id', async (req, res) => {
+	await delete_saved_query(saved_id(req.params.id));
+	res.status(204).end();
 });

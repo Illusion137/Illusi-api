@@ -71,3 +71,15 @@ export function Meter({ value, tone = 'ok' }: { value: number; tone?: Tone }) {
 export function Empty({ children }: { children: ReactNode }) {
 	return <div className="py-8 text-center text-muted-foreground">{children}</div>;
 }
+
+/** A headline number with a label, a line under it, and an optional meter. */
+export function StatTile({ label, value, sub, children }: { label: ReactNode; value: ReactNode; sub?: ReactNode; children?: ReactNode }) {
+	return (
+		<div className="min-w-0 rounded-lg border bg-card p-3">
+			<div className="text-[12px] text-muted-foreground">{label}</div>
+			<div className="mt-1 text-[20px] font-medium tabular-nums">{value}</div>
+			{sub && <div className="truncate text-[12px] text-muted-foreground">{sub}</div>}
+			{children && <div className="mt-2">{children}</div>}
+		</div>
+	);
+}
