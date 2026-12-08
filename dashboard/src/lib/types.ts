@@ -34,3 +34,10 @@ export interface RunStatus { finished_at: string; ok: boolean; exit_code: number
 export interface BackupSummary { ok: boolean; newest: BackupFile | null; last_run: RunStatus | null; stale_after_hours: number; error?: string }
 
 export interface LiveEvent { name: string; payload: Record<string, unknown>; at: string }
+
+export interface BackupsOverview extends BackupSummary {
+	dir: string;
+	local: BackupFile[];
+	restore_test: RunStatus | null;
+	bucket: { configured: boolean; bucket: string | null; files: BackupFile[] | null; error: string | null };
+}
