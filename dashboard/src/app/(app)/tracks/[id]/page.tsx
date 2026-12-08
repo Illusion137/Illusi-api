@@ -114,7 +114,7 @@ export default async function TrackPage({ params }: PageProps<'/tracks/[id]'>) {
 												</span>
 											</td>
 											<td className="px-2 py-2 text-muted-foreground"><Ago value={u.created_at} /></td>
-											<td className="px-4 py-2 text-right">{!current && !u.unavailable_at && <UseUpload track_id={t.id} title={t.title} youtube_id={u.youtube_id} current={sids.youtube_id ?? null} />}</td>
+											<td className="px-4 py-2 text-right">{!current && !u.unavailable_at && <UseUpload track_id={t.id} title={t.title} youtube_id={u.youtube_id} current={sids.youtube_id == null ? null : String(sids.youtube_id)} />}</td>
 										</tr>
 									);
 								})}

@@ -173,10 +173,11 @@ export function CreditsEditor({ track_id, credits }: { track_id: string; credits
 	);
 }
 
-export function ServiceIdsEditor({ track_id, service_ids }: { track_id: string; service_ids: Record<string, string | null> | null }) {
+export function ServiceIdsEditor({ track_id, service_ids }: { track_id: string; service_ids: Record<string, string | number | null> | null }) {
 	const router = useRouter();
 	const columns = Object.keys(service_ids ?? {}).filter(k => !SERVICE_ID_META.has(k));
-	const initial = Object.fromEntries(columns.map(c => [c, service_ids?.[c] ?? '']));
+	// soundcloud_id and genius_id are numbers; the inputs edit text (the API takes either).
+	const initial = Object.fromEntries(columns.map(c => [c, String(service_ids?.[c] ?? '')]));
 	const [values, set_values] = useState<Record<string, string>>(initial);
 	const [busy, set_busy] = useState(false);
 	if (!service_ids) return <Panel title="Service ids"><p className="text-muted-foreground">No service ids row.</p></Panel>;

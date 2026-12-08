@@ -99,7 +99,7 @@ export interface Paged<T> { items: T[]; total: number; page: number; limit: numb
 export interface TrackSummary {
 	id: string; title: string; duration_ms: number | null; album: string | null; artists: string[];
 	backpacked: boolean; backpacked_at: string | null; imported: boolean; media_count: number;
-	service_ids: Record<string, string>;
+	service_ids: Record<string, string | number>;
 }
 
 export interface AuditEntry {
@@ -115,7 +115,7 @@ export interface TrackDetail {
 		artists: { id: string; name: string }[];
 		albums: { id: string; name: string; artist: string | null; album_type: string | null; track_number: number | null; primary: boolean }[];
 	} | null;
-	service_ids: Record<string, string | null> | null;
+	service_ids: Record<string, string | number | null> | null;
 	youtube_uploads: { youtube_id: string; unavailable_at: string | null; created_at: string }[];
 	media: { id: string; resource_id: string; quality: string | null; uploaded_by: string | null; uploader: string | null; created_at: string }[];
 	reports: { user_id: string; username: string | null; service: string; reason: string | null; modified_at: string }[];
