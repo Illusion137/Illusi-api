@@ -1,6 +1,6 @@
 /**
- * Re-hosts Apple Music's animated album covers (apple.ts), slowly, in the background: albums with an Apple Music id,
- * the ones in the most users' libraries first, one request to Apple at a time with ANIMATED_ARTWORK_REQUEST_INTERVAL_MS
+ * Re-hosts Apple Music's animated album covers (apple.ts), slowly, in the background: albums with an Apple Music id
+ * and at least one played track, the ones in the most users' libraries first, one request to Apple at a time with ANIMATED_ARTWORK_REQUEST_INTERVAL_MS
  * between them. Each album is rechecked every ANIMATED_ARTWORK_RECHECK_FOUND_DAYS (with a cover; nothing is
  * downloaded again unless Apple's video changed) or ANIMATED_ARTWORK_RECHECK_NONE_DAYS (without). Failures are
  * retried with backoff and never drop a cover already stored. Album views carry the result as `animated_artwork`.

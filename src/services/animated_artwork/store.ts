@@ -32,8 +32,9 @@ export async function remove_animated_artwork_files(file_ids: readonly (string |
 export interface DueAlbum { album_id: string; applemusic_id: string; country: string | null }
 
 /**
- * Albums with an Apple Music id that were never looked up, are due again, or whose id changed since: the ones in the
- * most users' libraries first, then the longest unchecked.
+ * Albums with an Apple Music id and at least one played track that were never looked up, are due again, or whose id
+ * changed since: the ones in the most users' libraries first, then the most played, then the longest unchecked.
+ * Nobody has played anything on the rest, so their covers aren't worth asking Apple for.
  */
 export async function due_albums(ex: Executor, limit: number, now = new Date()): Promise<DueAlbum[]> {
 	return ex.execute<DueAlbum>(sql`
@@ -42,6 +43,11 @@ export async function due_albums(ex: Executor, limit: number, now = new Date()):
 		join service_ids_table s on s.illusi_id = a.id
 		left join itunes_collections_table c on c.id = (case when s.applemusic_id ~ '^[0-9]{1,18}$' then s.applemusic_id::bigint end)
 		left join album_animated_artwork_table w on w.album_id = a.id
+		join lateral (
+			select coalesce(sum(p.plays), 0) as plays from tracks_table t
+			join track_play_counts_table p on p.track_id = t.id
+			where t.album_id = a.id
+		) played on played.plays > 0
 		left join lateral (
 			select count(distinct u.user_id) as users from tracks_table t
 			join user_tracks_table u on u.track_id = t.id and not u.deleted
@@ -49,7 +55,7 @@ export async function due_albums(ex: Executor, limit: number, now = new Date()):
 		) d on true
 		where s.applemusic_id ~ '^[0-9]{1,18}$'
 			and (w.album_id is null or w.next_check_at <= ${now} or w.applemusic_id <> s.applemusic_id)
-		order by d.users desc, w.checked_at asc nulls first, a.id
+		order by d.users desc, played.plays desc, w.checked_at asc nulls first, a.id
 		limit ${limit}
 	`, 'objects');
 }
