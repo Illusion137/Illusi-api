@@ -20,6 +20,8 @@ x-app-env: &app-env
   ANALYZER_URL: http://analyzer:8765
   TRUST_PROXY: loopback, uniquelocal
   APP_VERSION: ${API_TAG:-latest}
+  # .env holds the host agent's key for the dashboard; the app containers (env_file: .env) must not get it.
+  AGENT_KEY: ""
 
 x-app: &app
   image: ${API_IMAGE:-ghcr.io/illusion137/illusi-api}:${API_TAG:-latest}
@@ -169,6 +171,11 @@ services:
       ILLUSI_PUBLIC_API_URL: https://${DOMAIN}/api/v1
       # At least 32 characters (openssl rand -hex 32); the dashboard refuses to start a session without it.
       DASHBOARD_SESSION_SECRET: ${DASHBOARD_SESSION_SECRET:-}
+      # The host agent (scripts/preinstall.sh runs it under systemd). Only this container gets its socket and key.
+      AGENT_SOCKET: /run/illusi-agent/agent.sock
+      AGENT_KEY: ${AGENT_KEY:-}
+    volumes:
+      - /run/illusi-agent:/run/illusi-agent
     ports:
       - 127.0.0.1:${DASHBOARD_PORT:-3100}:3000
     depends_on:

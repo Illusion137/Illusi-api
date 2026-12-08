@@ -9,6 +9,9 @@ const schema = z.object({
 	 * here: nginx serves those files, which the API only points it at. Defaults to ILLUSI_API_URL.
 	 */
 	ILLUSI_PUBLIC_API_URL: z.string().url().optional().transform(url => url?.replace(/\/+$/u, '')),
+	/** The host agent's Unix socket (mounted into this container only) and its shared key; without them the Host page hides. */
+	AGENT_SOCKET: z.string().min(1).optional(),
+	AGENT_KEY: z.string().regex(/^[0-9a-f]{64,}$/iu).optional(),
 	/** Read-only Sentry auth token (scopes project:read, event:read, org:read); without it the Sentry panels hide. */
 	SENTRY_AUTH_TOKEN: z.string().min(1).optional(),
 	SENTRY_ORG: z.string().min(1).optional(),

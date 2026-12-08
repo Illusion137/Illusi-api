@@ -328,3 +328,19 @@ admin_router.post('/job_failures/retry', async (req, res) => {
 	const admin = require_user(req);
 	res.json(await retry_failures(parse_body(failure_group_schema, req.body), admin.id));
 });
+
+const host_audit_schema = z.object({
+	op: z.string().regex(/^[a-z-]{1,32}$/u),
+	args: z.record(z.string(), z.unknown()).default({}),
+	run_id: z.string().regex(/^[0-9a-f]{16}$/u).nullable(),
+	/** What the agent answered: accepted, or the refusal. */
+	outcome: z.string().max(300)
+});
+
+/** The dashboard records every host operation it asked the host agent for (the agent logs them too, to journald). */
+admin_router.post('/audit/host', async (req, res) => {
+	const admin = require_user(req);
+	const body = parse_body(host_audit_schema, req.body);
+	await db.transaction(tx => write_audit(tx, { action: `host_${body.op.replace(/-/gu, '_')}`.slice(0, 32), actor: 'admin', actor_user_id: admin.id, entity_table: null, entity_id: body.run_id, details: body }));
+	res.status(204).end();
+});

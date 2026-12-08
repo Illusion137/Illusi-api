@@ -43,6 +43,16 @@ export function jwt_expiry(token: string): number {
 	}
 }
 
+/** The `sub` claim (the user id) of an access token. */
+export function jwt_sub(token: string): string | null {
+	try {
+		const payload = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')) as { sub?: unknown };
+		return typeof payload.sub === 'string' ? payload.sub : null;
+	} catch {
+		return null;
+	}
+}
+
 /** The `role` claim of an access token. */
 export function jwt_role(token: string): string | null {
 	try {

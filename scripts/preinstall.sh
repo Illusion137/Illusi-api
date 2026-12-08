@@ -32,7 +32,7 @@ log() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 log "packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -yq ca-certificates curl git rsync ufw fail2ban unattended-upgrades openssl jq gnupg
+apt-get install -yq ca-certificates curl git rsync ufw fail2ban unattended-upgrades openssl jq gnupg python3
 dpkg-reconfigure -f noninteractive unattended-upgrades
 
 log "docker"
@@ -131,6 +131,7 @@ set_env POSTGRES_PASSWORD "$(openssl rand -hex 24)"
 set_env POSTGRES_APP_PASSWORD "$(openssl rand -hex 24)"
 set_env JWT_ACCESS_SECRET "$(openssl rand -hex 32)"
 set_env ACTION_TOKEN_SECRET "$(openssl rand -hex 32)"
+set_env AGENT_KEY "$(openssl rand -hex 32)"
 
 set -a
 # shellcheck disable=SC1090
@@ -242,7 +243,53 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 EOF
+
+log "host agent"
+# The dashboard's only way to the host (containers, deploys, backups); see agent/illusi_agent.py. Its key is in .env
+# for the dashboard container and here for the agent; nothing else gets it.
+install -m 600 -o root -g root /dev/null /etc/illusi-agent.env
+cat > /etc/illusi-agent.env <<EOF
+AGENT_KEY=$AGENT_KEY
+AGENT_SOCKET=/run/illusi-agent/agent.sock
+AGENT_ALLOWED_UIDS=1000
+AGENT_STATE_DIR=/var/lib/illusi-agent
+APP_DIR=$APP_DIR
+DATA_DIR=$DATA_DIR
+EOF
+cat > /etc/systemd/system/illusi-agent.service <<EOF
+[Unit]
+Description=Illusi host agent (host operations for the admin dashboard)
+After=docker.service
+Wants=docker.service
+[Service]
+User=$APP_USER
+Group=$APP_USER
+EnvironmentFile=/etc/illusi-agent.env
+WorkingDirectory=$APP_DIR
+ExecStart=/usr/bin/python3 -I $APP_DIR/agent/illusi_agent.py
+Restart=on-failure
+RestartSec=5
+# The dashboard container bind-mounts this directory: it must outlive agent restarts.
+RuntimeDirectory=illusi-agent
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+StateDirectory=illusi-agent
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+[Install]
+WantedBy=multi-user.target
+EOF
 systemctl daemon-reload
+systemctl enable illusi-agent.service
+systemctl restart illusi-agent.service
 systemctl enable --now illusi-certs.timer illusi-backup.timer illusi-media-backup.timer illusi-prune.timer illusi-restore-test.timer
 
 if [[ "${SKIP_DEPLOY:-0}" == 1 ]]; then

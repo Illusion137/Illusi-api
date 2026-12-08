@@ -21,7 +21,8 @@ export const NAV: NavGroup[] = [
 			{ href: '/jobs', label: 'Jobs', key: 'jobs' },
 			{ href: '/logs', label: 'Logs', key: 'logs' },
 			{ href: '/metrics', label: 'Metrics', key: 'metrics' },
-			{ href: '/backups', label: 'Backups', key: 'backups' }
+			{ href: '/backups', label: 'Backups', key: 'backups' },
+			{ href: '/host', label: 'Host', key: 'host' }
 		]
 	},
 	{
