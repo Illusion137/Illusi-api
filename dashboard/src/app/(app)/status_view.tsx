@@ -23,7 +23,7 @@ export function StatusView() {
 			<div className="mb-6 flex flex-wrap gap-x-6 gap-y-2 rounded-lg border bg-card px-4 py-3">
 				{checks.map(c => <Mark key={c.label} tone={c.tone}><span className="text-foreground">{c.label}</span> <span>{c.detail}</span></Mark>)}
 			</div>
-			<div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
+			<div className="grid items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
 				<DiskPanel s={s} />
 				<BackupsPanel s={s} />
 				<QueuesPanel s={s} />

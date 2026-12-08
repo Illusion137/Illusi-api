@@ -47,7 +47,7 @@ export default async function TrackPage({ params }: PageProps<'/tracks/[id]'>) {
 				<TrackActions track={t} />
 			</div>
 			<MergeTray current_id={t.id} />
-			<div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+			<div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
 				<Panel title="Overview">
 					<KV rows={[
 						['Id', <Mono key="i">{t.id}</Mono>],

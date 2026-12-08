@@ -77,7 +77,7 @@ export function Grid({ table, rows: initial, sids, kind, sort, dir, page, limit,
 							)}
 							{rows.map((r, i) => (
 								<tr key={i} onClick={() => set_sheet({ key: key_of(r) })} className={cn('cursor-pointer border-t hover:bg-accent/40', sheet?.key && same(sheet.key, key_of(r)) && 'bg-brand/10')}>
-									{kind && <td className="min-w-[200px] px-3 py-1"><ServiceIds ids={sids?.[String(r.id)]} kind={kind} /></td>}
+									{kind && <td className="min-w-[200px] px-3 py-1"><ServiceIds ids={sids?.[String(r.id)]} kind={kind} className="flex-nowrap" /></td>}
 									{table.columns.map(c => <Cell key={c.name} column={c} value={r[c.name]} />)}
 								</tr>
 							))}

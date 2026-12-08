@@ -4,6 +4,7 @@ const nextConfig: NextConfig = {
 	// Built into its own image (Dockerfile) and run with `node server.js`.
 	output: 'standalone',
 	poweredByHeader: false,
+	devIndicators: { position: 'bottom-right' },
 	turbopack: {
 		rules: {
 			'*.css': { loaders: ['@tailwindcss/turbopack'], as: '*.css' }
