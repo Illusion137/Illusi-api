@@ -73,3 +73,47 @@ export async function delete_remote_media(keys: readonly string[]): Promise<void
 		}
 	}
 }
+
+export interface RemoteObject { key: string; size: number; modified_at: Date }
+
+const xml_unescape = (s: string) => s.replace(/&lt;/gu, '<').replace(/&gt;/gu, '>').replace(/&quot;/gu, '"').replace(/&apos;/gu, '\'').replace(/&amp;/gu, '&');
+
+/** The objects of one ListObjectsV2 page (S3's XML, read without a parser: only Key, Size and LastModified are used). */
+export function parse_list_page(xml: string): { objects: RemoteObject[]; next: string | null } {
+	const objects: RemoteObject[] = [];
+	for (const [, body] of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/gu)) {
+		const key = /<Key>([\s\S]*?)<\/Key>/u.exec(body)?.[1];
+		if (key === undefined) continue;
+		objects.push({
+			key: xml_unescape(key),
+			size: Number(/<Size>(\d+)<\/Size>/u.exec(body)?.[1] ?? 0),
+			modified_at: new Date(/<LastModified>([^<]+)<\/LastModified>/u.exec(body)?.[1] ?? 0)
+		});
+	}
+	const truncated = xml.includes('<IsTruncated>true</IsTruncated>');
+	const next = /<NextContinuationToken>([^<]+)<\/NextContinuationToken>/u.exec(xml)?.[1];
+	return { objects, next: truncated && next ? xml_unescape(next) : null };
+}
+
+/** Every object in the media bucket (paged, 1000 at a time), or null without a bucket. Throws when the bucket can't be listed. */
+export async function list_remote_media(): Promise<RemoteObject[] | null> {
+	if (!config.MEDIA_S3_ENDPOINT || !config.MEDIA_S3_BUCKET) return null;
+	const out: RemoteObject[] = [];
+	let token: string | null = null;
+	do {
+		const url = new URL(`${config.MEDIA_S3_ENDPOINT}/${config.MEDIA_S3_BUCKET}`);
+		url.searchParams.set('list-type', '2');
+		url.searchParams.set('max-keys', '1000');
+		if (token) url.searchParams.set('continuation-token', token);
+		const { host: _host, ...headers } = sign_s3_request({
+			method: 'GET', url, region: config.MEDIA_S3_REGION, access_key: config.MEDIA_S3_ACCESS_KEY, secret_key: config.MEDIA_S3_SECRET_KEY, now: new Date()
+		});
+		const res = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
+		const body = await res.text();
+		if (!res.ok) throw new Error(`listing the media bucket failed (${res.status})`);
+		const page = parse_list_page(body);
+		out.push(...page.objects);
+		token = page.next;
+	} while (token);
+	return out;
+}

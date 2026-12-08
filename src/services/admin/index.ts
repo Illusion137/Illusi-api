@@ -24,6 +24,8 @@ import { merge_entities, merge_entities_schema, merge_tracks, merge_tracks_schem
 import { apply_body_schema, apply_review, dismiss_review, list_query_schema, list_review } from './review';
 import { dismiss_failures, failure_group_schema, failures_query_schema, job_name, job_patch_schema, list_failures, list_jobs, retry_failures, run_job_now, update_job } from './jobs';
 import { system_status } from './status';
+import { delete_orphan_files, fix_missing, is_storage_kind, storage_orphans, storage_summary } from './storage';
+import type { StorageKind } from './storage';
 import { undo_entry, undo_preview } from './undo';
 import { delete_row, get_row, insert_row, list_rows, list_tables, preview_delete, preview_row, row_insert_schema, row_patch_schema, rows_query_schema, update_row } from './tables';
 import { admin_delete_user, list_users, revoke_user_sessions, update_user, user_patch_schema, users_query_schema } from './users';
@@ -343,4 +345,30 @@ admin_router.post('/audit/host', async (req, res) => {
 	const body = parse_body(host_audit_schema, req.body);
 	await db.transaction(tx => write_audit(tx, { action: `host_${body.op.replace(/-/gu, '_')}`.slice(0, 32), actor: 'admin', actor_user_id: admin.id, entity_table: null, entity_id: body.run_id, details: body }));
 	res.status(204).end();
+});
+
+function storage_kind(raw: string): StorageKind {
+	if (!is_storage_kind(raw)) throw new HttpError(404, 'unknown storage kind');
+	return raw;
+}
+const storage_files_schema = z.object({ files: z.array(z.string().max(80)).min(1).max(1000) });
+
+/** Disk, folders, bucket and orphan counts (a scan is reused for 10 minutes; `?refresh=1` rescans). */
+admin_router.get('/storage', async (req, res) => {
+	res.json(await storage_summary(req.query.refresh === '1'));
+});
+
+admin_router.get('/storage/:kind/orphans', async (req, res) => {
+	const q = parse_query(z.object({ page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(500).default(100) }), req.query);
+	res.json(await storage_orphans(storage_kind(req.params.kind), q));
+});
+
+admin_router.post('/storage/:kind/orphans/delete', async (req, res) => {
+	const admin = require_user(req);
+	res.json(await delete_orphan_files(storage_kind(req.params.kind), parse_body(storage_files_schema, req.body).files, admin.id));
+});
+
+admin_router.post('/storage/:kind/missing/fix', async (req, res) => {
+	const admin = require_user(req);
+	res.json(await fix_missing(storage_kind(req.params.kind), parse_body(storage_files_schema, req.body).files, admin.id));
 });
