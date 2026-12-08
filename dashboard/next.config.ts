@@ -3,9 +3,12 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
 	// Built into its own image (Dockerfile) and run with `node server.js`.
 	output: 'standalone',
+	// This folder is the app's root, not the repo's (whose lockfile Next would pick): server.js at the top of standalone/.
+	outputFileTracingRoot: import.meta.dirname,
 	poweredByHeader: false,
 	devIndicators: { position: 'bottom-right' },
 	turbopack: {
+		root: import.meta.dirname,
 		rules: {
 			'*.css': { loaders: ['@tailwindcss/turbopack'], as: '*.css' }
 		}

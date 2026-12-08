@@ -1,5 +1,4 @@
-import path from 'node:path';
-import express, { Router } from 'express';
+import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../../db';
 import { PendingEvents } from '../../core/events';
@@ -34,25 +33,6 @@ import type { StorageKind } from './storage';
 import { undo_entry, undo_preview } from './undo';
 import { delete_row, get_row, insert_row, list_rows, list_tables, preview_delete, preview_row, row_insert_schema, row_patch_schema, rows_query_schema, update_row } from './tables';
 import { admin_delete_user, list_users, revoke_user_sessions, update_user, user_patch_schema, users_query_schema } from './users';
-
-/**
- * The dashboard's static files, public like any login page: every call it makes goes through `/api/v1/admin`.
- * Scripts only from this origin, nothing can frame it, and responses are revalidated so a deploy shows up at once.
- */
-export function admin_ui() {
-	const ui = Router();
-	ui.use((_req, res, next) => {
-		res.set({
-			'Content-Security-Policy': 'default-src \'none\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; connect-src \'self\'; img-src \'self\' data:; form-action \'self\'; base-uri \'none\'; frame-ancestors \'none\'',
-			'X-Content-Type-Options': 'nosniff',
-			'Referrer-Policy': 'no-referrer',
-			'Cache-Control': 'no-cache'
-		});
-		next();
-	});
-	ui.use(express.static(path.join(__dirname, 'ui'), { index: 'index.html', cacheControl: false }));
-	return ui;
-}
 
 /** Mounted at `/admin` after `require_auth` and `require_admin`. */
 export const admin_router = Router();

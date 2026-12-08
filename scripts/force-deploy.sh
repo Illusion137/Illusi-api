@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy a git ref without CI or the registry: builds both images on the VPS and rolls them out
+# Deploy a git ref without CI or the registry: builds the api, analyzer and dashboard images on the VPS and rolls them out
 # with the same zero-downtime steps as a CI deploy (scripts/deploy.sh --local).
 #
 #   On the VPS:        scripts/force-deploy.sh [ref]           (default origin/main)
@@ -31,6 +31,7 @@ main() {
 	scripts/fetch-lib-origin.sh
 	docker build --pull --build-arg APP_VERSION="$tag" -t "illusi-api:$tag" .
 	docker build --pull -t "illusi-analyzer:$tag" analyzer
+	docker build --pull -t "illusi-dashboard:$tag" dashboard
 
 	scripts/deploy.sh --local --skip-git "$tag"
 }

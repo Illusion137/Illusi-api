@@ -1,6 +1,6 @@
 # Admin dashboard rework
 
-Replaces the static dashboard in `src/services/admin/ui/` (served at `/admin`) in one cut-over, once everything below
+Replaced the static dashboard that was in `src/services/admin/ui/` (served at `/admin`) in one cut-over, once everything below
 works on staging (the Pi, `root@pi`, anonymized sample from `scripts/pull-sample.sh`).
 
 ## Decisions
@@ -119,4 +119,4 @@ Everything is built before the cut-over, in this order, each part verified on st
 3. Jobs, logs, tracing, metrics, Sentry
 4. Host agent, backups, storage, database, containers/deploys, SQL console
 5. Users and analytics
-6. Cut-over: remove `src/services/admin/ui`, tailscale serve on the VPS, docs
+6. Cut-over (done): removed `src/services/admin/ui`, tailscale serve on the VPS, dashboard in the deploy scripts, docs

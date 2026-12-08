@@ -21,6 +21,7 @@ on:
 #   LIB_ORIGIN_REF: ${{ vars.LIB_ORIGIN_REF || 'full-refactor' }}
 #   API_IMAGE: ghcr.io/illusion137/illusi-api
 #   ANALYZER_IMAGE: ghcr.io/illusion137/illusi-analyzer
+#   DASHBOARD_IMAGE: ghcr.io/illusion137/illusi-dashboard
 
 jobs:
   check:
@@ -183,6 +184,16 @@ jobs:
 #             ${{ env.ANALYZER_IMAGE }}:latest
 #           cache-from: type=gha,scope=analyzer
 #           cache-to: type=gha,mode=max,scope=analyzer
+#       - name: Dashboard image
+#         uses: docker/build-push-action@v6
+#         with:
+#           context: dashboard
+#           push: true
+#           tags: |
+#             ${{ env.DASHBOARD_IMAGE }}:${{ github.sha }}
+#             ${{ env.DASHBOARD_IMAGE }}:latest
+#           cache-from: type=gha,scope=dashboard
+#           cache-to: type=gha,mode=max,scope=dashboard
 
 #   deploy:
 #     needs: build

@@ -125,12 +125,20 @@ them: `update users_table set email_verified_at = now() where email_verified_at 
 
 ## Monitoring
 
-**Admin dashboard.** `https://<DOMAIN>/admin/`: sign in with an account whose role is `ADMIN`
-(`update users_table set role = 'ADMIN' where email = '<you>';`, afterwards from the dashboard's Users page). It shows a live
-status snapshot (database, analyzer, disk, leader roles, connections per process, queue sizes, when each service last
-logged), searches the log files below, and covers the review queue (field and service id conflicts), backpacked
-tracks, track lookup with media removal and service id edits, users (role, verification, sign out, delete) and the
-audit log. Every action goes through `/api/v1/admin` and is written to the audit log.
+**Admin dashboard.** A separate Next.js app (`dashboard/`, the `dashboard` compose service) that listens on
+`127.0.0.1:${DASHBOARD_PORT:-3100}` only and is published to your tailnet, never the internet, by Tailscale on the VPS:
+
+```sh
+curl -fsSL https://tailscale.com/install.sh | sh && tailscale up --hostname=illusi-vps   # prints a login link
+tailscale serve --bg --https=443 http://127.0.0.1:3100   # once; the first run may ask you to enable Serve
+```
+
+It's then at `https://<host>.<tailnet>.ts.net`. Sign in with an account whose role is `ADMIN`
+(`update users_table set role = 'ADMIN' where email = '<you>';`, afterwards from its Users page). Every action goes
+through `/api/v1/admin` and is written to the audit log. Deploys build and start it with the API
+(`scripts/deploy.sh`, `scripts/force-deploy.sh`), and a deploy creates `DASHBOARD_SESSION_SECRET` in `.env` if
+it's missing. Its Host page (containers, deploys, rollback, backups) talks to the `illusi-agent` systemd service that
+`scripts/preinstall.sh` installs: re-run that as root on a host set up before the agent existed.
 
 **Logs.** The `api`, `worker` and `migrate` containers write JSON lines to `data/logs/<service>-<YYYY-MM-DD>.log`
 (UTC days), kept for `LOG_RETENTION_DAYS` (7). Every line carries the request id and user id when it belongs to a

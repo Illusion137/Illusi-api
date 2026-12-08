@@ -132,6 +132,7 @@ set_env POSTGRES_APP_PASSWORD "$(openssl rand -hex 24)"
 set_env JWT_ACCESS_SECRET "$(openssl rand -hex 32)"
 set_env ACTION_TOKEN_SECRET "$(openssl rand -hex 32)"
 set_env AGENT_KEY "$(openssl rand -hex 32)"
+set_env DASHBOARD_SESSION_SECRET "$(openssl rand -hex 32)"
 
 set -a
 # shellcheck disable=SC1090
