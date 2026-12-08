@@ -1,0 +1,150 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:not(:where(.light, .light *)));
+@custom-variant light (&:where(.light, .light *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-plex-sans);
+  --font-mono: var(--font-plex-mono);
+  --font-heading: var(--font-sans);
+  --font-brand: var(--font-lemon);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-brand: var(--brand);
+  --color-brand-2: var(--brand-2);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/* Illusi's palettes (lib-origin Prefs.light_theme / dark_theme). Dark is the default; `.light` on <html> switches. */
+:root {
+  --radius: 0.375rem;
+  --brand: #7400fe;
+  --brand-2: #fc00c9;
+
+  --background: #0d1016;
+  --foreground: #ffffff;
+  --card: #131213;
+  --card-foreground: #ffffff;
+  --popover: #161b22;
+  --popover-foreground: #ffffff;
+  --primary: #7400fe;
+  --primary-foreground: #ffffff;
+  --secondary: #1a184f;
+  --secondary-foreground: #e8e6ff;
+  --muted: #161b22;
+  --muted-foreground: #8c939d;
+  --accent: #1c1f2a;
+  --accent-foreground: #ffffff;
+  --destructive: #ff4d4f;
+  --success: #3ccf7a;
+  --warning: #ff9f50;
+  --border: #222633;
+  --input: #303040;
+  --ring: #7400fe;
+  --chart-1: #7400fe;
+  --chart-2: #fc00c9;
+  --chart-3: #3ccf7a;
+  --chart-4: #ff9f50;
+  --chart-5: #5aa9ff;
+  --sidebar: #0a0c11;
+  --sidebar-foreground: #d0d0d0;
+  --sidebar-primary: #7400fe;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #161b22;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #1b1e27;
+  --sidebar-ring: #7400fe;
+}
+
+.light {
+  --brand-2: #c46a8f;
+  --background: #f7f3ef;
+  --foreground: #2c2319;
+  --card: #fbf8f4;
+  --card-foreground: #2c2319;
+  --popover: #fbf8f4;
+  --popover-foreground: #2c2319;
+  --primary: #7400fe;
+  --primary-foreground: #ffffff;
+  --secondary: #ede7df;
+  --secondary-foreground: #3a2e25;
+  --muted: #ede7df;
+  --muted-foreground: #8a7d72;
+  --accent: #e8e1d8;
+  --accent-foreground: #2c2319;
+  --destructive: #c0392b;
+  --success: #4a8c5c;
+  --warning: #c87941;
+  --border: #e0d8d0;
+  --input: #d8cfc5;
+  --ring: #7400fe;
+  --chart-1: #7400fe;
+  --chart-2: #c46a8f;
+  --chart-3: #4a8c5c;
+  --chart-4: #c87941;
+  --chart-5: #7a6bbf;
+  --sidebar: #f0ebe4;
+  --sidebar-foreground: #3a2e25;
+  --sidebar-primary: #7400fe;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e8e1d8;
+  --sidebar-accent-foreground: #2c2319;
+  --sidebar-border: #e0d8d0;
+  --sidebar-ring: #7400fe;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
+}
+@layer base {
+  /* Ids, counts and timings line up in columns */
+  .tabular, td, .font-mono { font-variant-numeric: tabular-nums; }
+  ::selection { background: color-mix(in srgb, var(--brand) 45%, transparent); }
+}

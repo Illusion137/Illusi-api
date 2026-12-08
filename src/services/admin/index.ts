@@ -11,6 +11,7 @@ import {
 } from './catalog';
 import { credits_body_schema, entity_search_schema, search_albums, search_artists, update_track_credits } from './credits';
 import { backups_overview } from './backups';
+import { admin_events } from './events';
 import { admin_update_entity, parse_entity_patch, resolve_table } from './entities';
 import { list_log_files, logs_query_schema, read_logs } from './logs';
 import { merge_tracks, merge_tracks_schema } from './merge';
@@ -64,6 +65,8 @@ function user_id(raw: string): string {
 admin_router.get('/status', async (_req, res) => {
 	res.set('Cache-Control', 'no-store').json(await system_status());
 });
+
+admin_router.get('/events', admin_events);
 
 admin_router.get('/backups', async (_req, res) => {
 	res.set('Cache-Control', 'no-store').json(await backups_overview());

@@ -1,0 +1,30 @@
+/** The sidebar, in groups. `live` pages are built; the rest join as they land. */
+export interface NavItem { href: string; label: string; key: string }
+export interface NavGroup { label: string; items: NavItem[] }
+
+export const NAV: NavGroup[] = [
+	{ label: 'Overview', items: [{ href: '/', label: 'Status', key: 'status' }] },
+	{
+		label: 'Catalog',
+		items: [
+			{ href: '/tracks', label: 'Tracks', key: 'tracks' },
+			{ href: '/review', label: 'Review', key: 'review' },
+			{ href: '/backpack', label: 'Backpack', key: 'backpack' }
+		]
+	},
+	{ label: 'People', items: [{ href: '/users', label: 'Users', key: 'users' }] },
+	{
+		label: 'Operations',
+		items: [
+			{ href: '/logs', label: 'Logs', key: 'logs' },
+			{ href: '/backups', label: 'Backups', key: 'backups' }
+		]
+	},
+	{
+		label: 'Data',
+		items: [
+			{ href: '/tables', label: 'Tables', key: 'tables' },
+			{ href: '/audit', label: 'Audit log', key: 'audit' }
+		]
+	}
+];

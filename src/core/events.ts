@@ -67,6 +67,19 @@ export function on<K extends EventName>(name: K, handler: (payload: EventMap[K])
 	});
 }
 
+/** Like `on`, for listeners that come and go (a dashboard's event stream); returns the unsubscribe. */
+export function subscribe<K extends EventName>(name: K, handler: (payload: EventMap[K]) => void): () => void {
+	const listener = (payload: EventMap[K]) => {
+		try {
+			handler(payload);
+		} catch (err) {
+			log.error(`subscriber for ${name} failed`, err);
+		}
+	};
+	emitter.on(name, listener);
+	return () => { emitter.off(name, listener); };
+}
+
 function publish(name: EventName, payload: unknown) {
 	if (!bridge_running || !BROADCAST.has(name)) return;
 	db.execute(sql`select pg_notify(${CHANNEL}, ${JSON.stringify({ name, payload, origin: ORIGIN })})`)
