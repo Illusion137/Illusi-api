@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { ChevronRightIcon } from 'lucide-react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
@@ -229,7 +230,10 @@ function LogRow({ entry, open, onToggle, onFilter }: { entry: Record<string, unk
 				{err && <span className="ml-2 break-all text-destructive">{typeof err === 'string' ? err : err.message}</span>}
 			</td>
 			<td className="whitespace-nowrap px-2 py-1 text-right">
-				<span className="mr-2">{chip('request_id')}</span>
+				<span className="mr-2">
+					{chip('request_id')}
+					{typeof entry.request_id === 'string' && <Link href={`/logs/trace/${entry.request_id}`} onClick={e => e.stopPropagation()} className="ml-1 text-[11px] text-brand hover:underline" title="Trace this request">trace</Link>}
+				</span>
 				{chip('user_id')}
 			</td>
 		</tr>

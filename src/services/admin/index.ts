@@ -19,6 +19,7 @@ import { album_page, artist_page, check_album_animated_artwork, track_insight } 
 import { resolve, resolve_query_schema } from './resolve';
 import { admin_update_entity, parse_entity_patch, resolve_table } from './entities';
 import { list_log_files, logs_query_schema, read_logs } from './logs';
+import { access_metrics, metrics_query_schema, trace_id_schema, trace_request } from './log_insights';
 import { merge_entities, merge_entities_schema, merge_tracks, merge_tracks_schema } from './merge';
 import { apply_body_schema, apply_review, dismiss_review, list_query_schema, list_review } from './review';
 import { dismiss_failures, failure_group_schema, failures_query_schema, job_name, job_patch_schema, list_failures, list_jobs, retry_failures, run_job_now, update_job } from './jobs';
@@ -130,6 +131,16 @@ admin_router.get('/backups', async (_req, res) => {
 
 admin_router.get('/logs/files', async (_req, res) => {
 	res.json({ files: await list_log_files() });
+});
+
+admin_router.get('/logs/trace/:request_id', async (req, res) => {
+	const id = trace_id_schema.safeParse(req.params.request_id);
+	if (!id.success) throw new HttpError(400, 'invalid request id');
+	res.set('Cache-Control', 'no-store').json(await trace_request(id.data));
+});
+
+admin_router.get('/metrics', async (req, res) => {
+	res.set('Cache-Control', 'no-store').json(await access_metrics(parse_query(metrics_query_schema, req.query)));
 });
 
 admin_router.get('/logs', async (req, res) => {
