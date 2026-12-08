@@ -9,7 +9,8 @@ export interface StackSeries { key: string; label: string; color: string }
  * Bytes added per day, stacked by series in a fixed order (colors follow the series, never their size). 2 px gaps
  * between segments, a legend above, and the day's breakdown on hover.
  */
-export function DailyStack({ days, series, height = 140 }: { days: ({ day: string } & Record<string, number | string>)[]; series: StackSeries[]; height?: number }) {
+export function DailyStack({ days, series, height = 140, unit = 'bytes', per = 'day' }: { days: ({ day: string } & Record<string, number | string>)[]; series: StackSeries[]; height?: number; unit?: 'bytes' | 'count'; per?: 'day' | 'week' }) {
+	const fmt = (n: number) => (unit === 'bytes' ? bytes(n) : n.toLocaleString());
 	const [hover, set_hover] = useState<number | null>(null);
 	const totals = days.map(d => series.reduce((a, s) => a + Number(d[s.key] ?? 0), 0));
 	const max = Math.max(1, ...totals);
@@ -18,7 +19,7 @@ export function DailyStack({ days, series, height = 140 }: { days: ({ day: strin
 		<div>
 			<div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-muted-foreground">
 				{series.map(s => <span key={s.key} className="inline-flex items-center gap-1.5"><span className="size-2 rounded-[2px]" style={{ background: s.color }} />{s.label}</span>)}
-				<span className="ml-auto tabular-nums">peak {bytes(max)}/day</span>
+				<span className="ml-auto tabular-nums">peak {fmt(max)}/{per}</span>
 			</div>
 			<div className="relative">
 				<div className="flex items-end gap-[2px] border-b" style={{ height }} onMouseLeave={() => set_hover(null)}>
@@ -42,10 +43,10 @@ export function DailyStack({ days, series, height = 140 }: { days: ({ day: strin
 							<div key={s.key} className="flex items-center gap-2">
 								<span className="size-2 rounded-[2px]" style={{ background: s.color }} />
 								<span className="text-muted-foreground">{s.label}</span>
-								<span className="ml-auto pl-4 tabular-nums">{bytes(Number(h[s.key] ?? 0))}</span>
+								<span className="ml-auto pl-4 tabular-nums">{fmt(Number(h[s.key] ?? 0))}</span>
 							</div>
 						))}
-						<div className="mt-1 flex border-t pt-1"><span className="text-muted-foreground">Total</span><span className="ml-auto tabular-nums">{bytes(totals[hover!])}</span></div>
+						<div className="mt-1 flex border-t pt-1"><span className="text-muted-foreground">Total</span><span className="ml-auto tabular-nums">{fmt(totals[hover!])}</span></div>
 					</div>
 				)}
 			</div>

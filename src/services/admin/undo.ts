@@ -102,9 +102,16 @@ export async function undo_entry(audit_id: number, admin_id: string) {
 				await admin_update_entity(tx, table, String(undo.id), parse_entity_patch(table, undo.values), { admin_id, undo: true });
 				break;
 			}
-			case 'admin_table_edit':
-				await update_row(tx, String(undo.table), undo.key as Record<string, unknown>, { ...(undo.values as Record<string, unknown>) });
+			case 'admin_table_edit': {
+				const table = String(undo.table);
+				const values = { ...(undo.values as Record<string, unknown>) };
+				// Devices pull rows by modified_at: the restored values must look new to them.
+				const [has_modified] = await tx.execute(sql`select 1 from information_schema.columns
+					where table_schema = current_schema() and table_name = ${table} and column_name = 'modified_at'`, 'objects');
+				if (has_modified && !('modified_at' in values)) values.modified_at = new Date().toISOString();
+				await update_row(tx, table, undo.key as Record<string, unknown>, values);
 				break;
+			}
 			case 'admin_table_insert': {
 				const key = undo.key as Record<string, unknown>;
 				const where = sql.join(Object.entries(key).map(([k, v]) => sql`${sql.identifier(k)} = ${v}`), sql` and `);

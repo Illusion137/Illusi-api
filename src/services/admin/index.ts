@@ -24,6 +24,8 @@ import { merge_entities, merge_entities_schema, merge_tracks, merge_tracks_schem
 import { apply_body_schema, apply_review, dismiss_review, list_query_schema, list_review } from './review';
 import { dismiss_failures, failure_group_schema, failures_query_schema, job_name, job_patch_schema, list_failures, list_jobs, retry_failures, run_job_now, update_job } from './jobs';
 import { system_status } from './status';
+import { list_playlists, playlist_detail, playlists_query_schema, repair_playlist } from './playlists';
+import { delete_preview, user_action, user_overview } from './user_360';
 import { activity, database_overview, reset_statements, signal_backend, slow_statements, vacuum_table } from './database';
 import { console_query_schema, delete_saved_query, list_saved_queries, run_console_query, save_query, saved_query_schema } from './sql_console';
 import { delete_orphan_files, fix_missing, is_storage_kind, storage_orphans, storage_summary } from './storage';
@@ -430,4 +432,42 @@ admin_router.put('/sql/saved/:id', async (req, res) => {
 admin_router.delete('/sql/saved/:id', async (req, res) => {
 	await delete_saved_query(saved_id(req.params.id));
 	res.status(204).end();
+});
+
+function user_id_param(raw: string): string {
+	if (!z.uuid().safeParse(raw).success) throw new HttpError(400, 'invalid user id');
+	return raw;
+}
+
+admin_router.get('/users/:id/overview', async (req, res) => {
+	res.json(await user_overview(user_id_param(req.params.id)));
+});
+
+admin_router.get('/users/:id/delete_preview', async (req, res) => {
+	res.json(await delete_preview(user_id_param(req.params.id)));
+});
+
+const user_action_schema = z.object({
+	action: z.enum(['send_verification', 'send_reset', 'revoke_session', 'start_export']),
+	session_family: z.uuid().optional()
+});
+
+admin_router.post('/users/:id/actions', async (req, res) => {
+	const body = parse_body(user_action_schema, req.body);
+	res.json(await user_action(user_id_param(req.params.id), body.action, require_user(req).id, body.session_family));
+});
+
+admin_router.get('/playlists', async (req, res) => {
+	res.json(await list_playlists(parse_query(playlists_query_schema, req.query)));
+});
+
+admin_router.get('/playlists/:id', async (req, res) => {
+	if (!z.uuid().safeParse(req.params.id).success) throw new HttpError(400, 'invalid playlist id');
+	res.json(await playlist_detail(req.params.id));
+});
+
+admin_router.post('/playlists/:id/repair', async (req, res) => {
+	if (!z.uuid().safeParse(req.params.id).success) throw new HttpError(400, 'invalid playlist id');
+	const { repair } = parse_body(z.object({ repair: z.enum(['drop_dead_rules', 'resync']) }), req.body);
+	res.json(await repair_playlist(req.params.id, repair, require_user(req).id));
 });

@@ -136,3 +136,28 @@ export async function access_metrics(q: z.infer<typeof metrics_query_schema>, di
 	if (cache.size > 20) cache.delete(cache.keys().next().value!);
 	return { service: q.service, day: q.day, ...result };
 }
+
+/**
+ * One user's requests from the last two days of API access logs, newest first (at most `limit`), with how many were
+ * rate-limited (429) or failed (5xx).
+ */
+export async function user_requests(user_id: string, limit = 100, dir = log_dir()) {
+	const files = (await list_log_files(dir)).filter(f => f.service === 'api');
+	const days = [...new Set(files.map(f => f.day))].slice(0, 2);
+	const found: Record<string, unknown>[] = [];
+	let total = 0;
+	let rate_limited = 0;
+	let server_errors = 0;
+	for (const f of files.filter(f => days.includes(f.day))) {
+		for await (const { raw, entry } of entries(path.join(dir, `${f.service}-${f.day}.log`))) {
+			if (!raw.includes(user_id) || entry.scope !== 'access' || entry.user_id !== user_id) continue;
+			total++;
+			const status = Number(entry.status);
+			if (status === 429) rate_limited++;
+			if (status >= 500) server_errors++;
+			found.push({ time: entry.time, method: entry.method, route: entry.route ?? entry.path, path: entry.path, status, duration_ms: entry.duration_ms, request_id: entry.request_id });
+		}
+	}
+	found.sort((a, b) => String(b.time).localeCompare(String(a.time)));
+	return { days, total, rate_limited, server_errors, items: found.slice(0, limit) };
+}

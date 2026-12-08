@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { Empty, Mark, Mono, PageHeader } from '@/components/kit/kit';
 import { Pager } from '@/components/kit/pager';
 import { SearchBox } from '@/components/kit/search_box';
@@ -46,7 +47,7 @@ export default async function UsersPage({ searchParams }: PageProps<'/users'>) {
 										{data.items.map(u => (
 											<tr key={u.id} className="border-b last:border-0 hover:bg-accent/40">
 												<td className="px-4 py-2">
-													<span className="font-medium">{u.username}</span>
+													<Link href={`/users/${u.id}`} className="font-medium hover:underline">{u.username}</Link>
 													{u.role === 'ADMIN' && <span className="ml-2 text-[11px] font-medium text-brand">admin</span>}
 													{u.id === session.user.id && <span className="ml-1 text-[11px] text-muted-foreground">(you)</span>}
 													<div><Mono className="text-muted-foreground">{u.id}</Mono></div>

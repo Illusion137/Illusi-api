@@ -14,7 +14,7 @@ export const NAV: NavGroup[] = [
 			{ href: '/backpack', label: 'Backpack', key: 'backpack' }
 		]
 	},
-	{ label: 'People', items: [{ href: '/users', label: 'Users', key: 'users' }] },
+	{ label: 'People', items: [{ href: '/users', label: 'Users', key: 'users' }, { href: '/playlists', label: 'Playlists', key: 'playlists' }] },
 	{
 		label: 'Operations',
 		items: [

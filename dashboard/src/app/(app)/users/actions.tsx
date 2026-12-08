@@ -2,7 +2,7 @@
 
 import { MoreHorizontalIcon } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -18,13 +18,34 @@ export interface AdminUser {
 
 type Pending = { title: string; body: ReactNode; label: string; destructive?: boolean; typed?: string; run: () => Promise<unknown>; done: string };
 
-export function UserActions({ user: u, self }: { user: AdminUser; self: boolean }) {
+/** What deleting the account takes with it, loaded when the confirmation opens. */
+function DeletePreview({ user_id, email }: { user_id: string; email: string }) {
+	const [counts, set_counts] = useState<Record<string, number> | null>(null);
+	useEffect(() => {
+		let live = true;
+		void admin<{ counts: Record<string, number> }>(`/users/${user_id}/delete_preview`).then(r => live && set_counts(r.counts)).catch(() => undefined);
+		return () => { live = false; };
+	}, [user_id]);
+	const rows: [string, string][] = [['library', 'library tracks'], ['playlists', 'playlists'], ['plays', 'plays'], ['uploads', 'uploaded files'], ['sessions', 'signed-in devices'], ['searches', 'recent searches']];
+	return (
+		<div className="space-y-2">
+			<p>Deletes the account and all their personal data. This cannot be undone.</p>
+			<ul className="grid grid-cols-2 gap-x-4 text-[12px] text-muted-foreground">
+				{rows.map(([k, label]) => <li key={k}><span className="text-foreground tabular-nums">{counts ? (counts[k] ?? 0).toLocaleString() : '…'}</span> {label}</li>)}
+			</ul>
+			<p className="text-[12px] text-muted-foreground">Catalog tracks they contributed stay. Type <span className="font-mono text-foreground">{email}</span> to confirm.</p>
+		</div>
+	);
+}
+
+export function UserActions({ user: u, self, on_deleted }: { user: AdminUser; self: boolean; on_deleted?: () => void }) {
 	const router = useRouter();
 	const [pending, set_pending] = useState<Pending | null>(null);
 	const [typed, set_typed] = useState('');
 	const [busy, set_busy] = useState(false);
 	const ask = (p: Pending) => { set_typed(''); set_pending(p); };
 	const patch = (body: Record<string, unknown>) => () => admin(`/users/${u.id}`, { method: 'PATCH', body });
+	const action = (name: string) => () => admin(`/users/${u.id}/actions`, { method: 'POST', body: { action: name } });
 
 	const confirm = async () => {
 		if (!pending) return;
@@ -32,8 +53,10 @@ export function UserActions({ user: u, self }: { user: AdminUser; self: boolean 
 		try {
 			await pending.run();
 			toast.success(pending.done);
+			const deleted = pending.label === 'Delete account';
 			set_pending(null);
-			router.refresh();
+			if (deleted && on_deleted) on_deleted();
+			else router.refresh();
 		} catch (err) {
 			toast.error((err as Error).message);
 		} finally {
@@ -54,12 +77,16 @@ export function UserActions({ user: u, self }: { user: AdminUser; self: boolean 
 						: <DropdownMenuItem onSelect={() => ask({ title: 'Mark verified', body: <p>Treat {u.email} as confirmed without the email link.</p>, label: 'Mark verified', run: patch({ email_verified: true }), done: 'Marked verified' })}>Mark verified</DropdownMenuItem>}
 					<DropdownMenuItem disabled={u.active_sessions === 0} onSelect={() => ask({ title: 'Sign out everywhere', body: <p>End all {u.active_sessions} of {u.username}&apos;s sessions. Their devices have to sign in again.</p>, label: 'Sign out', run: () => admin(`/users/${u.id}/revoke_sessions`, { method: 'POST' }), done: 'Sessions revoked' })}>Sign out everywhere</DropdownMenuItem>
 					<DropdownMenuSeparator />
+					{!u.email_verified_at && <DropdownMenuItem onSelect={() => ask({ title: 'Send verification email', body: <p>Emails {u.email} a new confirmation link.</p>, label: 'Send', run: action('send_verification'), done: 'Verification email sent' })}>Send verification email</DropdownMenuItem>}
+					<DropdownMenuItem onSelect={() => ask({ title: 'Send password reset code', body: <p>Emails {u.email} a code to choose a new password in the app. Their current password keeps working until they do.</p>, label: 'Send', run: action('send_reset'), done: 'Reset code sent' })}>Send password reset code</DropdownMenuItem>
+					<DropdownMenuItem onSelect={() => ask({ title: 'Start a data export', body: <p>Prepares an archive of everything personal for {u.username}, as if they asked in the app. They download it from their account settings.</p>, label: 'Start export', run: action('start_export'), done: 'Export started' })}>Start data export</DropdownMenuItem>
+					<DropdownMenuSeparator />
 					<DropdownMenuItem
 						variant="destructive"
 						disabled={self}
 						onSelect={() => ask({
 							title: `Delete ${u.username}`,
-							body: <p>Deletes the account and all their personal data: library, playlists, uploads, sessions. This cannot be undone. Type <span className="font-mono">{u.email}</span> to confirm.</p>,
+							body: <DeletePreview user_id={u.id} email={u.email} />,
 							label: 'Delete account',
 							destructive: true,
 							typed: u.email,
