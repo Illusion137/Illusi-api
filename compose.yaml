@@ -159,6 +159,23 @@ services:
       disable: true
     restart: "no"
 
+  # The admin dashboard (dashboard/). Published on the host's loopback only; `tailscale serve` puts it on the
+  # tailnet with HTTPS. nginx-proxy never routes to it. Off until the cut-over: `--profile dashboard`.
+  dashboard:
+    image: ${DASHBOARD_IMAGE:-illusi-dashboard}:${DASHBOARD_TAG:-latest}
+    profiles: [dashboard]
+    environment:
+      ILLUSI_API_URL: http://api:3000/api/v1
+      # At least 32 characters (openssl rand -hex 32); the dashboard refuses to start a session without it.
+      DASHBOARD_SESSION_SECRET: ${DASHBOARD_SESSION_SECRET:-}
+    ports:
+      - 127.0.0.1:${DASHBOARD_PORT:-3100}:3000
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
   analyzer:
     image: ${ANALYZER_IMAGE:-ghcr.io/illusion137/illusi-analyzer}:${ANALYZER_TAG:-latest}
     environment:

@@ -10,6 +10,7 @@ import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/s
 import { sign_out } from '@/lib/server/auth_actions';
 import { set_theme } from '@/lib/server/prefs_actions';
 import { cn } from '@/lib/utils';
+import { CommandPalette } from './palette';
 import { SidebarBrand, SidebarNav } from './sidebar';
 import type { NavBadges } from './sidebar';
 
@@ -30,6 +31,7 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
 		<div className="flex min-h-svh">
 			<aside className="sticky top-0 hidden h-svh w-[216px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex">
 				<SidebarBrand />
+				<SearchHint />
 				<div className="flex-1 overflow-y-auto"><SidebarNav badges={badges} /></div>
 				<SidebarFooter user={user} />
 			</aside>
@@ -46,11 +48,26 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
 							<SidebarFooter user={user} />
 						</SheetContent>
 					</Sheet>
+					<Button variant="outline" size="sm" className="ml-auto text-muted-foreground" onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }))}>Search</Button>
 					<ConnectionDot />
 				</header>
 				<main className="min-w-0 flex-1 px-4 pb-16 pt-5 md:px-8 md:pt-7">{children}</main>
 			</div>
+			<CommandPalette />
 		</div>
+	);
+}
+
+function SearchHint() {
+	return (
+		<button
+			type="button"
+			onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }))}
+			className="mx-3 mt-4 flex h-7 items-center gap-2 rounded-md border bg-background/40 px-2 text-left text-muted-foreground hover:text-foreground"
+		>
+			<span className="flex-1">Search or paste…</span>
+			<kbd className="font-mono text-[11px]">⌘K</kbd>
+		</button>
 	);
 }
 
@@ -58,7 +75,7 @@ function ConnectionDot() {
 	const { connection } = useLive();
 	const label = connection === 'live' ? 'Live' : connection === 'connecting' ? 'Reconnecting' : 'Offline';
 	return (
-		<span className="ml-auto flex items-center gap-1.5 text-[11px] text-muted-foreground" title={`Event stream: ${label.toLowerCase()}`}>
+		<span className="flex items-center gap-1.5 text-[11px] text-muted-foreground" title={`Event stream: ${label.toLowerCase()}`}>
 			<span className={cn('size-1.5 rounded-full', connection === 'live' ? 'bg-success' : connection === 'connecting' ? 'bg-warning animate-pulse' : 'bg-destructive')} />
 			{label}
 		</span>

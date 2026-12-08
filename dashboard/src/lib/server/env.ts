@@ -9,5 +9,11 @@ const schema = z.object({
 	/** Off only for local development over plain http. */
 	DASHBOARD_SECURE_COOKIES: z.stringbool().default(true)
 });
+type Env = z.infer<typeof schema>;
 
-export const env = schema.parse(process.env);
+let parsed: Env | undefined;
+
+/** Read on first use, so building the app needs none of it. */
+export const env = new Proxy({} as Env, {
+	get: (_target, key: keyof Env) => (parsed ??= schema.parse(process.env))[key]
+});

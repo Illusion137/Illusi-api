@@ -12,6 +12,7 @@ import {
 import { credits_body_schema, entity_search_schema, search_albums, search_artists, update_track_credits } from './credits';
 import { backups_overview } from './backups';
 import { admin_events } from './events';
+import { resolve, resolve_query_schema } from './resolve';
 import { admin_update_entity, parse_entity_patch, resolve_table } from './entities';
 import { list_log_files, logs_query_schema, read_logs } from './logs';
 import { merge_tracks, merge_tracks_schema } from './merge';
@@ -67,6 +68,10 @@ admin_router.get('/status', async (_req, res) => {
 });
 
 admin_router.get('/events', admin_events);
+
+admin_router.get('/resolve', async (req, res) => {
+	res.json(await resolve(parse_query(resolve_query_schema, req.query).q));
+});
 
 admin_router.get('/backups', async (_req, res) => {
 	res.set('Cache-Control', 'no-store').json(await backups_overview());
