@@ -7,6 +7,7 @@ import { export_jobs_table, review_items_table, service_id_conflicts_table, trac
 import { is_draining, ping_database, uptime_s } from '../../core/health';
 import { LEADER_LOCKS } from '../../core/leader';
 import { check_health } from '../analyzer/client';
+import { backup_summary } from './backups';
 import { list_log_files } from './logs';
 
 const GB = 1024 ** 3;
@@ -95,7 +96,7 @@ async function log_activity() {
 /** A live snapshot. Process figures are for the replica that answered; the database view covers every process. */
 export async function system_status() {
 	const pool = db.$client;
-	const [database, db_size, conns, leader_rows, analyzer_status, disk_status, queue_counts, logs] = await Promise.all([
+	const [database, db_size, conns, leader_rows, analyzer_status, disk_status, queue_counts, logs, backups] = await Promise.all([
 		ping_database(),
 		db.execute<{ bytes: string }>(sql`select pg_database_size(current_database())::text as bytes`, 'objects'),
 		connections(),
@@ -103,7 +104,8 @@ export async function system_status() {
 		analyzer(),
 		disk(),
 		queues(),
-		log_activity()
+		log_activity(),
+		backup_summary()
 	]);
 	const memory = process.memoryUsage();
 	return {
@@ -128,6 +130,7 @@ export async function system_status() {
 		leaders: leader_rows,
 		analyzer: analyzer_status,
 		disk: disk_status,
+		backups,
 		queues: queue_counts,
 		logs
 	};

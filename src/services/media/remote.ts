@@ -26,7 +26,10 @@ interface SignInput {
 	headers?: Record<string, string>;
 }
 
-/** AWS Signature V4 headers for an S3 request without a body or query string. */
+// RFC 3986 encoding, as Signature V4 wants it for the canonical query string.
+const uri_encode = (s: string) => encodeURIComponent(s).replace(/[!'()*]/gu, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+/** AWS Signature V4 headers for an S3 request without a body. */
 export function sign_s3_request(input: SignInput): Record<string, string> {
 	const amz_date = input.now.toISOString().replace(/[-:]|\.\d{3}/gu, '');
 	const day = amz_date.slice(0, 8);
@@ -35,7 +38,8 @@ export function sign_s3_request(input: SignInput): Record<string, string> {
 	for (const [name, value] of Object.entries(input.headers ?? {})) headers[name.toLowerCase()] = value.trim();
 	const names = Object.keys(headers).sort();
 	const signed_headers = names.join(';');
-	const canonical = [input.method, input.url.pathname, '', names.map(n => `${n}:${headers[n]}\n`).join(''), signed_headers, payload_hash].join('\n');
+	const query = [...input.url.searchParams].map(([k, v]) => `${uri_encode(k)}=${uri_encode(v)}`).sort().join('&');
+	const canonical = [input.method, input.url.pathname, query, names.map(n => `${n}:${headers[n]}\n`).join(''), signed_headers, payload_hash].join('\n');
 	const scope = `${day}/${input.region}/s3/aws4_request`;
 	const string_to_sign = ['AWS4-HMAC-SHA256', amz_date, scope, sha256(canonical)].join('\n');
 	const key = ['s3', 'aws4_request'].reduce(hmac, hmac(hmac(`AWS4${input.secret_key}`, day), input.region));

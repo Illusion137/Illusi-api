@@ -349,6 +349,7 @@ function error_view(err) {
 const PAGES = [
 	['status', 'Status'],
 	['logs', 'Logs'],
+	['backups', 'Backups'],
 	['review', 'Review'],
 	['backpack', 'Backpack'],
 	['tracks', 'Tracks'],
@@ -482,8 +483,9 @@ function status_view(main) {
 		try {
 			const s = await api('GET', '/admin/status');
 			const open_reviews = Object.values(s.queues.review).reduce((a, b) => a + b, 0);
-			if (nav_counts.review !== open_reviews || nav_counts.backpack !== s.queues.backpacked_tracks) {
-				nav_counts = { review: open_reviews, backpack: s.queues.backpacked_tracks };
+			const backups = s.backups.ok ? 0 : '!';
+			if (nav_counts.review !== open_reviews || nav_counts.backpack !== s.queues.backpacked_tracks || nav_counts.backups !== backups) {
+				nav_counts = { review: open_reviews, backpack: s.queues.backpacked_tracks, backups };
 				main.parentElement?.querySelector('nav')?.replaceWith(sidebar('status'));
 			}
 			replace(updated, `updated ${new Date(s.time).toLocaleTimeString()} · refreshes every 15s`);
@@ -499,7 +501,7 @@ function status_cards(s) {
 	const d = s.disk;
 	const disk_used = d.total_gb ? (d.total_gb - d.free_gb) / d.total_gb : 0;
 	const disk_class = d.uploads_refused ? 'bad' : d.ok ? '' : 'warn';
-	const overall = s.database.ok && s.analyzer.ok && d.ok && !p.draining && s.leaders.every(l => l.held || l.role === 'background_services' && !p.background_services);
+	const overall = s.database.ok && s.analyzer.ok && d.ok && s.backups.ok && !p.draining && s.leaders.every(l => l.held || l.role === 'background_services' && !p.background_services);
 
 	return [
 		h('div', { class: 'card spread' },
@@ -537,7 +539,8 @@ function status_cards(s) {
 						['Uploads refused below', `${d.uploads_refused_below_gb} GB`],
 						['Path', h('span', { class: 'mono' }, d.path)]
 					])
-				])),
+				]),
+			backup_card(s.backups, true)),
 		h('div', { class: 'grid' },
 			h('div', { class: 'card' },
 				h('h2', null, 'Work queues'),
@@ -581,6 +584,84 @@ function status_cards(s) {
 					h('td', { class: 'num' }, c.active),
 					h('td', null, ago(c.since))))))))
 	];
+}
+
+// ---- Backups ----
+
+/** The newest scheduled dump and the last backup run; `link` adds a way to the Backups page (on the status page). */
+function backup_card(b, link = false) {
+	const last = b.last_run;
+	return h('div', { class: 'card' },
+		h('div', { class: 'spread' }, h('h2', null, 'Database backups'), status_badge(b.ok, 'ok', b.newest ? 'failing' : 'none')),
+		kv([
+			['Newest dump', b.newest
+				? [stale_badge(b.newest.taken_at, b.stale_after_hours), ' ', h('span', { class: 'muted small' }, bytes(b.newest.size))]
+				: h('span', { class: 'error' }, 'none')],
+			['Last run', last ? [status_badge(last.ok, 'ok', `failed (exit ${last.exit_code})`), ' ', ago(last.finished_at)] : h('span', { class: 'muted' }, 'not recorded yet')],
+			last && !last.ok && ['Error', h('span', { class: 'error mono small' }, last.message)],
+			b.error && ['Error', h('span', { class: 'error' }, b.error)]
+		]),
+		h('p', { class: 'muted small' }, `Daily at 02:30. Stale after ${b.stale_after_hours} h.`, link ? [' ', h('a', { href: '#/backups' }, 'All backups →')] : null));
+}
+
+function stale_badge(taken_at, stale_after_hours) {
+	const stale = Date.now() - new Date(taken_at).getTime() > stale_after_hours * 3600_000;
+	return stale ? badge(ago(taken_at), 'bad') : h('span', null, ago(taken_at));
+}
+
+function backup_table(files, empty) {
+	if (files.length === 0) return h('p', { class: 'muted' }, empty);
+	return h('div', { class: 'table-wrap' }, h('table', null,
+		h('thead', null, h('tr', null, h('th', null, 'File'), h('th', null, 'Taken'), h('th', null, 'Age'), h('th', { class: 'num' }, 'Size'), h('th', null, 'Kind'))),
+		h('tbody', null, files.map(f => h('tr', null,
+			h('td', { class: 'mono' }, f.name),
+			h('td', null, datetime(f.taken_at)),
+			h('td', null, ago(f.taken_at)),
+			h('td', { class: 'num' }, bytes(f.size)),
+			h('td', null, f.scheduled ? badge('daily', 'info') : badge('manual'), ' ', f.encrypted ? badge('encrypted', 'ok') : badge('plain', 'warn')))))));
+}
+
+function backups_view(main) {
+	const body = h('div', { class: 'stack' }, h('div', { class: 'empty' }, 'Loading…'));
+	const updated = h('span', { class: 'muted small' });
+	main.append(h('h1', null, 'Backups', updated), body);
+	return poll(async () => {
+		try {
+			const b = await api('GET', '/admin/backups');
+			replace(updated, `updated ${new Date().toLocaleTimeString()} · refreshes every 60s`);
+			const rt = b.restore_test;
+			rerender(body,
+				h('div', { class: 'grid' },
+					backup_card(b),
+					h('div', { class: 'card' },
+						h('div', { class: 'spread' }, h('h2', null, 'Restore test'), rt ? status_badge(rt.ok, 'passed', 'failed') : badge('not run yet')),
+						kv([
+							['Last run', rt ? ago(rt.finished_at) : null],
+							['Result', rt ? h('span', { class: rt.ok ? '' : 'error' }, rt.message) : null]
+						]),
+						h('p', { class: 'muted small' }, 'Monthly: restores the newest dump into a throwaway Postgres and compares row counts.')),
+					h('div', { class: 'card' },
+						h('div', { class: 'spread' }, h('h2', null, 'Off-site copy'),
+							!b.bucket.configured ? badge('off', 'warn') : b.bucket.error ? badge('unreachable', 'bad') : status_badge(b.bucket.files.length > 0, `${b.bucket.files.length} dumps`, 'empty')),
+						b.bucket.configured
+							? kv([
+								['Bucket', h('span', { class: 'mono' }, b.bucket.bucket)],
+								['Newest', b.bucket.files[0] ? stale_badge(b.bucket.files[0].taken_at, b.stale_after_hours) : null],
+								b.bucket.error && ['Error', h('span', { class: 'error' }, b.bucket.error)]
+							])
+							: h('p', { class: 'muted' }, 'BACKUP_S3_ENDPOINT is empty: dumps stay on this VPS only.'))),
+				h('div', { class: 'card' },
+					h('h2', null, 'On this VPS'),
+					h('p', { class: 'muted small' }, h('span', { class: 'mono' }, b.dir), ' · 7 daily, then one a week up to 21 days. Manual dumps are never pruned.'),
+					backup_table(b.local, 'No dumps.')),
+				b.bucket.configured && h('div', { class: 'card' },
+					h('h2', null, 'In the bucket'),
+					b.bucket.error ? h('p', { class: 'error' }, b.bucket.error) : backup_table(b.bucket.files, 'No dumps.')),
+				h('p', { class: 'muted small' }, 'Restore: ', h('span', { class: 'mono' }, 'scripts/backup.sh decrypt <file> | scripts/compose.sh exec -T db pg_restore --clean --if-exists -U illusi -d illusi')));
+		} catch (err) {
+			replace(body, error_view(err));
+		}
+	}, 60_000);
 }
 
 // ---- Logs ----
@@ -1995,6 +2076,7 @@ function audit_view(main) {
 const VIEWS = {
 	status: status_view,
 	logs: logs_view,
+	backups: backups_view,
 	review: review_view,
 	backpack: backpack_view,
 	tracks: tracks_view,

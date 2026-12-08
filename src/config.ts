@@ -92,6 +92,15 @@ const schema = z.object({
 	MEDIA_UPLOADS_PER_HOUR: num(1000),
 	MEDIA_TRANSCODE_CONCURRENCY: num(2),
 	MEDIA_TRANSCODE_TIMEOUT_MS: num(10 * 60_000),
+	/** scripts/backup.sh's dumps and run results, shown on the admin dashboard (read only). */
+	BACKUP_DIR: z.string().default(path.resolve('data/backups')),
+	/** The backup bucket (same settings as scripts/backup.sh), listed on the admin dashboard. Empty endpoint: not listed. */
+	BACKUP_S3_ENDPOINT: z.string().trim().regex(/^(https?:\/\/[^/\s]+\/?)?$/u, 'scheme and host only, without the bucket').default('').transform(url => url.replace(/\/+$/u, '')),
+	BACKUP_S3_BUCKET: z.string().default(''),
+	BACKUP_S3_ACCESS_KEY: z.string().default(''),
+	BACKUP_S3_SECRET_KEY: z.string().default(''),
+	BACKUP_S3_REGION: z.string().default('us-east-1'),
+	BACKUP_S3_DB_PREFIX: z.string().default('db'),
 	/** Below this much free disk space an error goes to Sentry (time to upgrade storage). */
 	DISK_WARN_FREE_GB: num(10),
 	/** Below this much free disk space every file upload is refused with 507; database writes continue. */

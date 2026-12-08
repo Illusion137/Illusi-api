@@ -51,6 +51,11 @@ so a dump between 14 and 20 days old always exists. The same rule prunes the buc
 listing, so a freshly rebuilt VPS never deletes older copies. Keep the key outside the VPS (a password manager):
 the dumps can't be restored without it. Without a key, dumps stay unencrypted and are never uploaded.
 
+Each run (and each monthly restore test) writes its outcome to `data/backups/.last-run.json` (`.restore-test.json`).
+The admin dashboard's **Backups** page lists the dumps on the VPS and in the bucket with both results, and the status
+page turns degraded when the last run failed or the newest daily dump is more than 26 hours old. The API containers
+mount `data/backups` read-only and only read file names, sizes and those two files.
+
 **Media.** Media and playlist artwork live in their own public bucket. Every 15 minutes `scripts/backup-media.sh`
 moves files older than 5 minutes there (the bucket mirrors `data/media`: `<uuid>.m4a`, `artwork/<uuid>.jpg`) and
 deletes each local copy once its upload is verified. The API serves a file from disk while it's still there and
