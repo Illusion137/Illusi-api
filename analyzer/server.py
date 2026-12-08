@@ -133,8 +133,11 @@ def serve(load: Callable[[], object], host: str, port: int, state: Optional[Stat
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
     host, port = bind_address()
-    from models import load_analyzer
+    from models import load_analyzer, remove_stale_tmp
 
+    stale = remove_stale_tmp()
+    if stale:
+        log.warning("removed %d temporary directories left by an earlier run", stale)
     httpd = serve(load_analyzer, host, port)
     log.info("listening on http://%s:%d", host, port)
     try:

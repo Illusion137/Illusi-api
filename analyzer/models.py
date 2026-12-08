@@ -26,7 +26,9 @@ All read a temporary WAV that ffmpeg decodes from the input (audio.py), so any c
 
 from __future__ import annotations
 
+import glob
 import os
+import shutil
 import tempfile
 import threading
 from typing import Any, Protocol
@@ -40,6 +42,19 @@ VOCALS_HOP_FRAMES = int(os.environ.get("ANALYZER_VOCALS_HOP_FRAMES", "16"))
 VOCALS_THREADS = int(os.environ.get("ANALYZER_VOCALS_THREADS", "2"))
 # faster-whisper model size; the English-only small model is ~0.5 GB in memory and about 0.15x real time on 2 threads.
 WHISPER_MODEL = os.environ.get("ANALYZER_WHISPER_MODEL", "small.en")
+# Each request decodes into its own temporary directory with this prefix.
+TMP_PREFIX = "illusi-analyzer-"
+
+
+def remove_stale_tmp() -> int:
+    """Deletes every request directory left in the temp dir; returns how many there were. A process killed mid-request
+    (out of memory, a restart) never cleans up after itself, and in Docker /tmp lives in the container's writable layer,
+    so each crash used to leave a decoded WAV (hundreds of MB for a long track) behind for good. Only one analyzer
+    process uses the temp dir, so at startup anything there is stale."""
+    stale = glob.glob(os.path.join(tempfile.gettempdir(), TMP_PREFIX + "*"))
+    for d in stale:
+        shutil.rmtree(d, ignore_errors=True)
+    return len(stale)
 
 
 class Analyzer(Protocol):
@@ -87,7 +102,7 @@ class RealAnalyzer:
         self._lock = threading.Lock()
 
     def analyze(self, path: str) -> dict:
-        with self._lock, tempfile.TemporaryDirectory(prefix="illusi-analyzer-") as tmp:
+        with self._lock, tempfile.TemporaryDirectory(prefix=TMP_PREFIX) as tmp:
             wav = decode_to_wav(path, tmp, self._ffmpeg)  # DecodeError -> 422
             try:
                 features: dict[str, Any] = self._extract_features(wav)
@@ -114,7 +129,7 @@ class RealAnalyzer:
         from vocals import SAMPLE_RATE
         from words import Letters
 
-        with self._lock, tempfile.TemporaryDirectory(prefix="illusi-analyzer-") as tmp:
+        with self._lock, tempfile.TemporaryDirectory(prefix=TMP_PREFIX) as tmp:
             wav = decode_to_wav(path, tmp, self._ffmpeg, SAMPLE_RATE)  # DecodeError -> 422
             rhythm_wav = decode_to_wav(path, tmp, self._ffmpeg, RHYTHM_SAMPLE_RATE)
             beat_grid_wav = decode_to_wav(path, tmp, self._ffmpeg, BEAT_GRID_SAMPLE_RATE)
@@ -138,7 +153,7 @@ class RealAnalyzer:
         from alignment import ALPHABET, LETTERS_MODEL, build_alignment_response, frame_rms, vocal_repeats
         from words import Letters
 
-        with self._lock, tempfile.TemporaryDirectory(prefix="illusi-analyzer-") as tmp:
+        with self._lock, tempfile.TemporaryDirectory(prefix=TMP_PREFIX) as tmp:
             wav = decode_to_wav(path, tmp, self._ffmpeg, self._alignment.stem_rate, channels=2)  # DecodeError -> 422
             try:
                 stereo, _ = soundfile.read(wav, dtype="float32", always_2d=True)
