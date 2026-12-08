@@ -1,0 +1,101 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "aa926d4a-7505-40db-83b6-201ca8710920",
+  "prevIds": [
+    "d6841f75-761c-476f-b72a-b82054f597f7"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "sync_pushes_table",
+        "sync_pushes_created_at_idx"
+      ],
+      "writes": [
+        "s|idx|public.sync_pushes_created_at_idx",
+        "n|idx|public.sync_pushes_created_at_idx",
+        "e|idx|public.sync_pushes_created_at_idx",
+        "n|rel|public.sync_pushes_created_at_idx"
+      ],
+      "reads": [
+        "n|tbl|public.sync_pushes_table",
+        "n|sch|public",
+        "n|col|public.sync_pushes_table.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "track_plays_table",
+        "track_plays_created_at_idx"
+      ],
+      "writes": [
+        "s|idx|public.track_plays_created_at_idx",
+        "n|idx|public.track_plays_created_at_idx",
+        "e|idx|public.track_plays_created_at_idx",
+        "n|rel|public.track_plays_created_at_idx"
+      ],
+      "reads": [
+        "n|tbl|public.track_plays_table",
+        "n|sch|public",
+        "n|col|public.track_plays_table.created_at"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "sync_pushes_table",
+        "name": "sync_pushes_created_at_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "track_plays_table",
+        "name": "track_plays_created_at_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

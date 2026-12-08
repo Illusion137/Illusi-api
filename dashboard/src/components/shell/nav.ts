@@ -3,7 +3,7 @@ export interface NavItem { href: string; label: string; key: string }
 export interface NavGroup { label: string; items: NavItem[] }
 
 export const NAV: NavGroup[] = [
-	{ label: 'Overview', items: [{ href: '/', label: 'Status', key: 'status' }] },
+	{ label: 'Overview', items: [{ href: '/', label: 'Status', key: 'status' }, { href: '/analytics', label: 'Analytics', key: 'analytics' }] },
 	{
 		label: 'Catalog',
 		items: [

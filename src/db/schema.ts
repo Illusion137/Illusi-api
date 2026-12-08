@@ -944,7 +944,9 @@ export const track_plays_table = pgTable('track_plays_table', {
 	uniqueIndex('track_plays_user_id_client_id_idx').on(table.user_id, table.client_id),
 	index('track_plays_user_id_track_id_idx').on(table.user_id, table.track_id),
 	index('track_plays_user_id_created_at_idx').on(table.user_id, table.created_at.desc().nullsFirst(), table.id.desc().nullsFirst()),
-	index('track_plays_track_id_idx').on(table.track_id)
+	index('track_plays_track_id_idx').on(table.track_id),
+	// Analytics: plays and active users per day across everyone.
+	index('track_plays_created_at_idx').on(table.created_at)
 ]);
 
 /** Total plays per track over every user, kept by triggers on `track_plays_table` (inserts, deletes and merges). */
@@ -1105,7 +1107,7 @@ export const sync_pushes_table = pgTable('sync_pushes_table', {
 	user_id: uuid().notNull().references(() => users_table.id, { onDelete: 'cascade' }),
 	response: jsonb().notNull(),
 	created_at: timestamptz().notNull().defaultNow()
-}, table => [index('sync_pushes_user_id_idx').on(table.user_id)]);
+}, table => [index('sync_pushes_user_id_idx').on(table.user_id), index('sync_pushes_created_at_idx').on(table.created_at)]);
 
 export const review_items_table = pgTable('review_items_table', {
 	id: integer().primaryKey().generatedAlwaysAsIdentity(),

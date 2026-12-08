@@ -24,6 +24,7 @@ import { merge_entities, merge_entities_schema, merge_tracks, merge_tracks_schem
 import { apply_body_schema, apply_review, dismiss_review, list_query_schema, list_review } from './review';
 import { dismiss_failures, failure_group_schema, failures_query_schema, job_name, job_patch_schema, list_failures, list_jobs, retry_failures, run_job_now, update_job } from './jobs';
 import { system_status } from './status';
+import { catalog_growth, client_health, health_query_schema, top_charts, top_query_schema, usage, usage_query_schema } from './analytics';
 import { list_playlists, playlist_detail, playlists_query_schema, repair_playlist } from './playlists';
 import { delete_preview, user_action, user_overview } from './user_360';
 import { activity, database_overview, reset_statements, signal_backend, slow_statements, vacuum_table } from './database';
@@ -470,4 +471,23 @@ admin_router.post('/playlists/:id/repair', async (req, res) => {
 	if (!z.uuid().safeParse(req.params.id).success) throw new HttpError(400, 'invalid playlist id');
 	const { repair } = parse_body(z.object({ repair: z.enum(['drop_dead_rules', 'resync']) }), req.body);
 	res.json(await repair_playlist(req.params.id, repair, require_user(req).id));
+});
+
+admin_router.get('/analytics/usage', async (req, res) => {
+	const { days } = parse_query(usage_query_schema, req.query);
+	res.json(await usage(days));
+});
+
+admin_router.get('/analytics/catalog', async (req, res) => {
+	const { days } = parse_query(usage_query_schema, req.query);
+	res.json(await catalog_growth(days));
+});
+
+admin_router.get('/analytics/top', async (req, res) => {
+	const { period, limit } = parse_query(top_query_schema, req.query);
+	res.json(await top_charts(period, limit));
+});
+
+admin_router.get('/analytics/clients', async (req, res) => {
+	res.json(await client_health(parse_query(health_query_schema, req.query).day));
 });

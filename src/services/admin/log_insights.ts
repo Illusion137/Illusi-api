@@ -7,12 +7,12 @@ import { config } from '../../config';
 import { HttpError } from '../../core/http';
 import { list_log_files } from './logs';
 
-function log_dir(): string {
+export function log_dir(): string {
 	if (!config.LOG_DIR) throw new HttpError(404, 'file logging is disabled (LOG_DIR is empty)');
 	return config.LOG_DIR;
 }
 
-async function* entries(file: string): AsyncGenerator<{ line: number; raw: string; entry: Record<string, unknown> }> {
+export async function* log_entries(file: string): AsyncGenerator<{ line: number; raw: string; entry: Record<string, unknown> }> {
 	const lines = createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
 	let line = 0;
 	for await (const raw of lines) {
@@ -39,7 +39,7 @@ export async function trace_request(request_id: string, dir = log_dir()) {
 	const days = [...new Set(files.map(f => f.day))].slice(0, 2);
 	const found: { service: string; day: string; line: number; entry: Record<string, unknown> }[] = [];
 	for (const f of files.filter(f => days.includes(f.day))) {
-		for await (const { line, raw, entry } of entries(path.join(dir, `${f.service}-${f.day}.log`))) {
+		for await (const { line, raw, entry } of log_entries(path.join(dir, `${f.service}-${f.day}.log`))) {
 			if (!raw.includes(request_id) || entry.request_id !== request_id) continue;
 			found.push({ service: f.service, day: f.day, line, entry });
 		}
@@ -73,7 +73,7 @@ async function compute(file: string) {
 	const all: number[] = [];
 	let total = 0;
 	let errors = 0;
-	for await (const { raw, entry } of entries(file)) {
+	for await (const { raw, entry } of log_entries(file)) {
 		if (!raw.includes('"scope":"access"')) continue;
 		const str = (v: unknown, fallback: string) => (typeof v === 'string' ? v : fallback);
 		const time = str(entry.time, '');
@@ -149,7 +149,7 @@ export async function user_requests(user_id: string, limit = 100, dir = log_dir(
 	let rate_limited = 0;
 	let server_errors = 0;
 	for (const f of files.filter(f => days.includes(f.day))) {
-		for await (const { raw, entry } of entries(path.join(dir, `${f.service}-${f.day}.log`))) {
+		for await (const { raw, entry } of log_entries(path.join(dir, `${f.service}-${f.day}.log`))) {
 			if (!raw.includes(user_id) || entry.scope !== 'access' || entry.user_id !== user_id) continue;
 			total++;
 			const status = Number(entry.status);
