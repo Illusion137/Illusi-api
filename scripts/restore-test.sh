@@ -9,11 +9,15 @@
 #
 #   scripts/restore-test.sh            run the test
 #   scripts/restore-test.sh --local    use the newest local dump even when the bucket is configured
-set -euo pipefail
+#
+# The outcome goes to $DATA_DIR/backups/.restore-test.json for the admin dashboard.
+set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 set -a; . ./.env; set +a
 # shellcheck source=scripts/lib/s3.sh
 . scripts/lib/s3.sh
+# shellcheck source=scripts/lib/run_status.sh
+. scripts/lib/run_status.sh
 umask 077
 
 MAX_AGE_HOURS=48
@@ -33,7 +37,20 @@ cleanup() {
 	docker rm -f -v "$CONTAINER" > /dev/null 2>&1 || true
 	rm -rf "$work"
 }
-trap cleanup EXIT
+message=""
+fail() {
+	message="$1"
+	echo "error: $1" >&2
+	exit 1
+}
+finish() {
+	local status=$?
+	cleanup
+	write_run_status "$dir/.restore-test.json" "$status" "${message:-failed${failed_at:+ at $failed_at}}"
+}
+failed_at=""
+trap finish EXIT
+trap '[[ -n "$failed_at" ]] || failed_at="line $LINENO: $BASH_COMMAND"' ERR
 cleanup
 mkdir -p "$work"
 
@@ -43,20 +60,20 @@ if [[ "${1:-}" != --local ]] && [[ -n "$key" ]] && s3_configured BACKUP; then
 	s3_init BACKUP
 	remote="$(s3_remote BACKUP "${BACKUP_S3_DB_PREFIX:-db}")"
 	newest="$(s3_rclone "$work" ro "$me" lsf "$remote" --include 'illusi-*.dump.gpg' | sort | tail -n 1)"
-	[[ -n "$newest" ]] || { echo "error: no dumps in the bucket" >&2; exit 1; }
+	[[ -n "$newest" ]] || fail "no dumps in the bucket"
 	s3_rclone "$work" rw "$me" copy "$remote/$newest" /local --stats 0
 	dump="$work/$newest"
 	source_name=bucket
 else
 	dump="$(find "$dir" -maxdepth 1 -name 'illusi-*.dump*' ! -name '*.partial' | sort | tail -n 1)"
-	[[ -n "$dump" ]] || { echo "error: no local dumps in $dir" >&2; exit 1; }
+	[[ -n "$dump" ]] || fail "no local dumps in $dir"
 fi
 name="$(basename "$dump")"
-[[ "$name" =~ ^illusi-([0-9]{8})T([0-9]{2})([0-9]{2})([0-9]{2})Z\.dump(\.gpg)?$ ]] || { echo "error: unexpected dump name $name" >&2; exit 1; }
+[[ "$name" =~ ^illusi-([0-9]{8})T([0-9]{2})([0-9]{2})([0-9]{2})Z\.dump(\.gpg)?$ ]] || fail "unexpected dump name $name"
 taken="$(date -u -d "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}" +%s)"
 age_hours=$(( ($(date -u +%s) - taken) / 3600 ))
 echo "testing $name from the $source_name ($age_hours h old)"
-(( age_hours <= MAX_AGE_HOURS )) || { echo "error: the newest dump is $age_hours h old; backups have stopped" >&2; exit 1; }
+(( age_hours <= MAX_AGE_HOURS )) || fail "the newest dump ($name) is $age_hours h old; backups have stopped"
 
 # 2. restore into a throwaway container (anonymous volume, removed with it)
 image="$(scripts/compose.sh config --images | grep -m1 pgvector)"
@@ -98,11 +115,12 @@ while read -r table live; do
 	got="${restored[$table]:-}"
 	if [[ -z "$got" ]]; then
 		echo "FAIL $table: missing from the restore"
-		failed=1
+		failed=$(( failed + 1 ))
 	elif (( live > 0 && got * 100 < live * MIN_RATIO_PERCENT )); then
 		echo "FAIL $table: $got rows restored, $live live"
-		failed=1
+		failed=$(( failed + 1 ))
 	fi
 done < "$work/live.txt"
-(( failed == 0 )) || exit 1
-echo "restore test passed: $(wc -l < "$work/live.txt" | tr -d ' ') tables, $(awk '{ s += $2 } END { print s }' "$work/restored.txt") rows"
+(( failed == 0 )) || fail "$name: $failed tables missing or short of rows"
+message="$name passed: $(wc -l < "$work/live.txt" | tr -d ' ') tables, $(awk '{ s += $2 } END { print s }' "$work/restored.txt") rows"
+echo "restore test $message"

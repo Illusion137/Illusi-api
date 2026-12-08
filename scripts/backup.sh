@@ -15,12 +15,15 @@
 #       scripts/backup.sh decrypt data/backups/illusi-....dump.gpg |
 #         scripts/compose.sh exec -T db pg_restore --clean --if-exists -U illusi -d illusi
 #
-# Without BACKUP_ENCRYPTION_KEY dumps are kept unencrypted and never leave the VPS.
-set -euo pipefail
+# Without BACKUP_ENCRYPTION_KEY dumps are kept unencrypted and never leave the VPS. Each backup run writes its outcome to
+# $DATA_DIR/backups/.last-run.json for the admin dashboard.
+set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 set -a; . ./.env; set +a
 # shellcheck source=scripts/lib/s3.sh
 . scripts/lib/s3.sh
+# shellcheck source=scripts/lib/run_status.sh
+. scripts/lib/run_status.sh
 umask 077
 
 KEEP_DAILY_DAYS=7
@@ -57,25 +60,44 @@ expired() {
 	done < <(sort)
 }
 
+# Globals so the EXIT trap sees them if a step fails: no half-written dump is left behind, and the dashboard learns
+# which step failed.
+partial=""
+failed_at=""
+result=""
+finish() {
+	local status=$?
+	[[ -n "$partial" ]] && rm -f "$partial"
+	if (( status == 0 )); then
+		write_run_status "$dir/.last-run.json" 0 "$result"
+	else
+		write_run_status "$dir/.last-run.json" "$status" "failed${failed_at:+ at $failed_at}"
+	fi
+}
+
 backup() {
 	local stamp out
 	stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 	out="$dir/illusi-$stamp.dump"
 	[[ -n "$key" ]] && out="$out.gpg"
-	# Global so the EXIT trap still sees it if a step fails: no half-written dump is left behind.
 	partial="$out.partial"
-	trap 'rm -f "$partial"' EXIT
+	trap finish EXIT
+	trap '[[ -n "$failed_at" ]] || failed_at="line $LINENO: $BASH_COMMAND"' ERR
 	dump() { scripts/compose.sh exec -T db pg_dump -U "$db_user" -d "$db_name" -Fc; }
+	# Proves the file decrypts and is a readable dump before it replaces anything. pg_restore reads it to the end
+	# (`--list` stops after the table of contents, and the writer feeding it then dies of a broken pipe).
+	readable() { scripts/compose.sh exec -T db pg_restore -f /dev/null; }
 	if [[ -n "$key" ]]; then
 		dump | gpg_with_key --symmetric --cipher-algo AES256 --compress-algo none -o "$out.partial"
-		# Proves the file decrypts and is a readable dump before it replaces anything.
-		gpg_with_key --decrypt "$out.partial" | scripts/compose.sh exec -T db pg_restore --list > /dev/null
+		gpg_with_key --decrypt "$out.partial" | readable
 	else
 		echo "warning: BACKUP_ENCRYPTION_KEY is empty; keeping an unencrypted dump on this VPS only" >&2
 		dump > "$out.partial"
-		scripts/compose.sh exec -T db pg_restore --list < "$out.partial" > /dev/null
+		readable < "$out.partial"
 	fi
 	mv "$out.partial" "$out"
+	partial=""
+	result="$(basename "$out") ($(du -h "$out" | cut -f1))"
 	echo "backup written: $out ($(du -h "$out" | cut -f1))"
 
 	local name
@@ -84,7 +106,10 @@ backup() {
 		echo "pruned $name"
 	done < <(find "$dir" -maxdepth 1 -name 'illusi-*.dump*' ! -name '*.partial' -printf '%f\n' | expired)
 
-	if [[ -z "$key" ]] || ! s3_configured BACKUP; then return; fi
+	if [[ -z "$key" ]] || ! s3_configured BACKUP; then
+		result="$result, kept on this VPS only"
+		return
+	fi
 	s3_init BACKUP
 	local remote
 	remote="$(s3_remote BACKUP "${BACKUP_S3_DB_PREFIX:-db}")"
@@ -96,6 +121,7 @@ backup() {
 		s3_rclone "$dir" ro "$me" delete "$remote" --files-from /local/.expired-remote -v
 	fi
 	rm -f "$dir/.expired-remote"
+	result="$result, copied to the bucket"
 }
 
 case "${1:-backup}" in
