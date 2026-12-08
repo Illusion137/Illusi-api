@@ -121,3 +121,32 @@ export interface TrackDetail {
 	research: { service: string; status: string; found_value: string | null; checked_at: string | null }[];
 	audit: AuditEntry[];
 }
+
+export interface Thumbnail { url: string; width: number | null; height: number | null }
+export interface AnimatedArtwork {
+	square: { file_id: string; width: number | null; height: number | null } | null;
+	tall: { file_id: string; width: number | null; height: number | null } | null;
+	bg_color: string | null;
+}
+export interface ArtistRef { id: string; name: string }
+
+export interface CatalogTrack {
+	id: string; title: string; duration_ms: number | null; explicit: boolean | null; backpacked: boolean;
+	artists: ArtistRef[]; track_number: number | null; service_ids: Record<string, string | number | null>;
+	thumbnails: Thumbnail[]; has_media: boolean; has_lyrics: boolean; resource_id: string | null;
+	sample_data: { mood: string; tempo: number; key: string } | null;
+	plays?: number; listeners?: number; lyrics?: number;
+}
+
+export interface CatalogAlbum {
+	id: string; name: string; album_type: string | null; release_date: string | null; track_count: number | null; explicit: boolean | null;
+	artist: ArtistRef | null; artists: ArtistRef[]; service_ids: Record<string, string | number | null>;
+	thumbnails: Thumbnail[]; animated_artwork: AnimatedArtwork | null; created_at: string; modified_at: string;
+	itunes: Record<string, unknown> | null;
+}
+
+export interface AnimatedLookup {
+	applemusic_id: string; status: 'found' | 'none' | 'failed';
+	square_id: string | null; tall_id: string | null; square_source: string | null; tall_source: string | null;
+	bg_color: string | null; attempts: number; error: string | null; checked_at: string | null; next_check_at: string | null;
+}

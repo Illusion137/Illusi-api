@@ -12,6 +12,8 @@ import {
 import { credits_body_schema, entity_search_schema, search_albums, search_artists, update_track_credits } from './credits';
 import { backups_overview } from './backups';
 import { admin_events } from './events';
+import { write_audit } from '../../core/audit';
+import { album_page, artist_page, check_album_animated_artwork } from './catalog_pages';
 import { resolve, resolve_query_schema } from './resolve';
 import { admin_update_entity, parse_entity_patch, resolve_table } from './entities';
 import { list_log_files, logs_query_schema, read_logs } from './logs';
@@ -52,6 +54,12 @@ function review_id(raw: string): number {
 	return r.data;
 }
 
+function entity_id(raw: string): string {
+	const r = z.uuid().safeParse(raw);
+	if (!r.success) throw new HttpError(400, 'invalid id');
+	return r.data;
+}
+
 function parse_query<T extends z.ZodType>(schema: T, query: unknown): z.infer<T> {
 	const q = schema.safeParse(query);
 	if (!q.success) throw new HttpError(400, 'invalid query', { issues: q.error.issues });
@@ -68,6 +76,21 @@ admin_router.get('/status', async (_req, res) => {
 });
 
 admin_router.get('/events', admin_events);
+
+admin_router.get('/albums/:id', async (req, res) => {
+	res.json(await album_page(entity_id(req.params.id), require_user(req).id));
+});
+
+admin_router.post('/albums/:id/animated_artwork/check', async (req, res) => {
+	const admin = require_user(req);
+	const result = await check_album_animated_artwork(entity_id(req.params.id));
+	await db.transaction(tx => write_audit(tx, { action: 'admin_animated_artwork_check', actor: 'admin', actor_user_id: admin.id, entity_table: 'albums_table', entity_id: req.params.id, details: result }));
+	res.json(result);
+});
+
+admin_router.get('/artists/:id', async (req, res) => {
+	res.json(await artist_page(entity_id(req.params.id), require_user(req).id));
+});
 
 admin_router.get('/resolve', async (req, res) => {
 	res.json(await resolve(parse_query(resolve_query_schema, req.query).q));
