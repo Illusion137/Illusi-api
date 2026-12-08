@@ -95,3 +95,29 @@ export interface ReviewItem {
 }
 
 export interface Paged<T> { items: T[]; total: number; page: number; limit: number; has_more: boolean }
+
+export interface TrackSummary {
+	id: string; title: string; duration_ms: number | null; album: string | null; artists: string[];
+	backpacked: boolean; backpacked_at: string | null; imported: boolean; media_count: number;
+	service_ids: Record<string, string>;
+}
+
+export interface AuditEntry {
+	id: number; action: string; actor: string; actor_user_id: string | null; actor_username: string | null;
+	entity_table: string | null; entity_id: string | null; details: Record<string, unknown> | null; created_at: string;
+}
+
+export interface TrackDetail {
+	track: TrackSummary & { album_id: string | null; created_at: string; modified_at: string };
+	redirected_from: string | null;
+	credits: {
+		artists: { id: string; name: string }[];
+		albums: { id: string; name: string; artist: string | null; album_type: string | null; track_number: number | null; primary: boolean }[];
+	} | null;
+	service_ids: Record<string, string | null> | null;
+	youtube_uploads: { youtube_id: string; unavailable_at: string | null; created_at: string }[];
+	media: { id: string; resource_id: string; quality: string | null; uploaded_by: string | null; uploader: string | null; created_at: string }[];
+	reports: { user_id: string; username: string | null; service: string; reason: string | null; modified_at: string }[];
+	research: { service: string; status: string; found_value: string | null; checked_at: string | null }[];
+	audit: AuditEntry[];
+}
