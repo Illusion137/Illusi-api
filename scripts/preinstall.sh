@@ -102,7 +102,9 @@ if [[ ! -d "$APP_DIR/.git" ]]; then
 	git -C "$APP_DIR" init --quiet
 	git -C "$APP_DIR" remote add origin "$REPO_URL"
 fi
-chown -R "$APP_USER:$APP_USER" "$APP_DIR"
+# Everything but data/: each container owns its own folder there (Postgres runs as uid 999, the API as 1000), and
+# on a re-run a recursive chown would take the live database's files away from it. data/ is set up further down.
+find "$APP_DIR" -path "$APP_DIR/data" -prune -o -exec chown -h "$APP_USER:$APP_USER" {} +
 [[ ! -f "$APP_DIR/.env" ]] || chmod 600 "$APP_DIR/.env"
 as_app() { sudo -u "$APP_USER" -H "$@"; }
 as_app git -C "$APP_DIR" fetch --quiet origin main
