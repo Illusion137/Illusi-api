@@ -41,3 +41,57 @@ export interface BackupsOverview extends BackupSummary {
 	restore_test: RunStatus | null;
 	bucket: { configured: boolean; bucket: string | null; files: BackupFile[] | null; error: string | null };
 }
+
+export interface EntityContext {
+	entity_id: string;
+	redirected_to: string | null;
+	kind: 'track' | 'album' | 'artist' | null;
+	entity: ({ id: string; title?: string; name?: string } & Record<string, unknown>) | null;
+	service_ids: Record<string, unknown> | null;
+	links: Record<string, unknown>;
+}
+
+export interface Proposal {
+	value?: unknown;
+	plan?: { kind: string; steps: PlanStep[] };
+	evidence?: unknown;
+	occurrences?: number;
+	source_user_ids?: string[];
+}
+
+export interface PlanStep {
+	type: 'merge' | 'move' | 'split';
+	from?: string; to?: string; survivor?: string; loser?: string;
+	values?: Record<string, unknown>;
+	reasons?: string[];
+	auto?: boolean;
+	new_entity?: { kind: string; title?: string; duration_ms?: number };
+}
+
+export interface ServiceIdConflict {
+	id: number; column: string; existing_value: string | null; incoming_value: string;
+	illusi_id: string; other_illusi_id: string | null; source: string; status: string;
+}
+
+export interface ReviewItem {
+	id: number;
+	kind: string;
+	entity_table: string;
+	entity_id: string;
+	field: string | null;
+	current_value: unknown;
+	proposed_values: Proposal[] | null;
+	source_user_ids: string[];
+	occurrences: number;
+	details: Record<string, unknown> | null;
+	status: 'OPEN' | 'APPLIED' | 'DISMISSED';
+	resolved_by: string | null;
+	resolved_at: string | null;
+	created_at: string;
+	modified_at: string;
+	context: EntityContext | null;
+	group?: EntityContext[];
+	conflicts?: ServiceIdConflict[];
+}
+
+export interface Paged<T> { items: T[]; total: number; page: number; limit: number; has_more: boolean }
