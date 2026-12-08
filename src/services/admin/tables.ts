@@ -57,7 +57,7 @@ interface TableMeta {
 
 /** Append-only history: editing it would forge the record of who changed what. */
 const READ_ONLY_TABLES = new Set(['audit_log_table']);
-const REDACTED_COLUMNS = new Set(['users_table.password_hash', 'sessions_table.token_hash', 'email_verifications_table.token_hash']);
+export const REDACTED_COLUMNS = new Set(['users_table.password_hash', 'sessions_table.token_hash', 'email_verifications_table.token_hash']);
 /** Set by the app, never by hand. */
 const MANAGED_COLUMNS = new Set(['created_at', 'modified_at']);
 /** Rows these tables hold need more than a row change: the dedicated tools do the rest. */

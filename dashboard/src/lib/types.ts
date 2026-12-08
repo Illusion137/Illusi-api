@@ -105,6 +105,7 @@ export interface TrackSummary {
 export interface AuditEntry {
 	id: number; action: string; actor: string; actor_user_id: string | null; actor_username: string | null;
 	entity_table: string | null; entity_id: string | null; details: Record<string, unknown> | null; created_at: string;
+	undoable?: boolean; undone_by?: number | null;
 }
 
 export interface TrackDetail {

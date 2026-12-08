@@ -14,6 +14,7 @@ import { logger } from '../../core/log';
 import { resolve_redirect } from '../../core/redirects';
 import { is_valid_resource_id } from '../media';
 import { track_credits } from './credits';
+import { UNDOABLE_ACTIONS } from './undo_actions';
 import { delete_remote_media } from '../media/remote';
 
 const log = logger('admin');
@@ -213,7 +214,10 @@ export async function list_audit(q: z.infer<typeof audit_query_schema>) {
 		entity_table: audit_log_table.entity_table,
 		entity_id: audit_log_table.entity_id,
 		details: audit_log_table.details,
-		created_at: audit_log_table.created_at
+		created_at: audit_log_table.created_at,
+		/** Has undo data, is of a kind undo replays, and is inside the window (later changes are checked on preview). */
+		undoable: sql<boolean>`${audit_log_table.undo} is not null and ${audit_log_table.action} in (${sql.join(UNDOABLE_ACTIONS.map(a => sql`${a}`), sql`, `)}) and ${audit_log_table.created_at} > now() - interval '7 days'`,
+		undone_by: sql<number | null>`(select u.id from ${audit_log_table} u where u.action = 'undo' and u.details->>'audit_id' = ${audit_log_table.id}::text limit 1)`
 	}).from(audit_log_table).leftJoin(users_table, eq(users_table.id, audit_log_table.actor_user_id))
 		.where(filters.length > 0 ? and(...filters) : undefined).orderBy(desc(audit_log_table.id)).limit(q.limit + 1);
 	return { items: items.slice(0, q.limit), has_more: items.length > q.limit };

@@ -4,6 +4,7 @@ import { Ago } from '@/components/kit/time';
 import { ENTITY_TABLES, entity_href } from '@/lib/services';
 import type { AuditEntry } from '@/lib/types';
 import { short_id } from './entity';
+import { UndoButton } from './undo_button';
 
 /** Audit entries; `link_filters` makes actions, actors and entities filter the Audit page. */
 export function AuditTable({ items, link_filters }: { items: AuditEntry[]; link_filters?: boolean }) {
@@ -18,7 +19,8 @@ export function AuditTable({ items, link_filters }: { items: AuditEntry[]; link_
 						<th className="px-2 py-2 font-normal">Action</th>
 						<th className="px-2 py-2 font-normal">By</th>
 						<th className="px-2 py-2 font-normal">Entity</th>
-						<th className="px-4 py-2 font-normal">Details</th>
+						<th className="px-2 py-2 font-normal">Details</th>
+						<th className="px-4 py-2" />
 					</tr>
 				</thead>
 				<tbody>
@@ -43,8 +45,13 @@ export function AuditTable({ items, link_filters }: { items: AuditEntry[]; link_
 										</span>
 									)}
 								</td>
-								<td className="px-4 py-2">
+								<td className="px-2 py-2">
 									{a.details && <code className="line-clamp-2 break-all font-mono text-[11px] text-muted-foreground" title={JSON.stringify(a.details, null, 2)}>{JSON.stringify(a.details)}</code>}
+								</td>
+								<td className="whitespace-nowrap px-4 py-1.5 text-right">
+									{a.undone_by
+										? <Link href={`/audit?${new URLSearchParams({ before_id: String(a.undone_by + 1) })}`} className="text-[12px] text-muted-foreground hover:underline">undone</Link>
+										: a.undoable && <UndoButton id={a.id} action={a.action} />}
 								</td>
 							</tr>
 						);

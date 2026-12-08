@@ -108,6 +108,8 @@ export interface AdminEditContext {
 	admin_id: string;
 	review_item_id?: number | null;
 	events?: PendingEvents;
+	/** An undo replaying an earlier edit: the undo's own audit entry records it. */
+	undo?: boolean;
 }
 
 /** Fields iTunes matches by: changing one makes it match the entity again (`metadata_changed`). */
@@ -136,7 +138,7 @@ export async function admin_update_entity(tx: Tx, table: EditableTable, entity_i
 		if (pg_error_code(err) === PG_ERRORS.foreign_key_violation) throw new HttpError(400, 'referenced entity does not exist', { detail: pg_error_detail(err) });
 		throw err;
 	}
-	await write_audit(tx, {
+	if (!ctx.undo) await write_audit(tx, {
 		action: ctx.review_item_id ? 'admin_apply' : 'admin_edit',
 		actor: 'admin',
 		actor_user_id: ctx.admin_id,

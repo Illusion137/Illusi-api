@@ -22,6 +22,7 @@ import { list_log_files, logs_query_schema, read_logs } from './logs';
 import { merge_entities, merge_entities_schema, merge_tracks, merge_tracks_schema } from './merge';
 import { apply_body_schema, apply_review, dismiss_review, list_query_schema, list_review } from './review';
 import { system_status } from './status';
+import { undo_entry, undo_preview } from './undo';
 import { delete_row, get_row, insert_row, list_rows, list_tables, preview_delete, preview_row, row_insert_schema, row_patch_schema, rows_query_schema, update_row } from './tables';
 import { admin_delete_user, list_users, revoke_user_sessions, update_user, user_patch_schema, users_query_schema } from './users';
 
@@ -53,6 +54,12 @@ const id_param = z.coerce.number().int().positive();
 function review_id(raw: string): number {
 	const r = id_param.safeParse(raw);
 	if (!r.success) throw new HttpError(400, 'invalid review item id');
+	return r.data;
+}
+
+function audit_id(raw: string): number {
+	const r = id_param.safeParse(raw);
+	if (!r.success) throw new HttpError(400, 'invalid audit entry id');
 	return r.data;
 }
 
@@ -269,4 +276,13 @@ admin_router.delete('/tables/:table/rows', async (req, res) => {
 
 admin_router.get('/audit', async (req, res) => {
 	res.json(await list_audit(parse_query(audit_query_schema, req.query)));
+});
+
+admin_router.get('/audit/:id/undo', async (req, res) => {
+	res.set('Cache-Control', 'no-store').json(await undo_preview(audit_id(req.params.id)));
+});
+
+admin_router.post('/audit/:id/undo', async (req, res) => {
+	const admin = require_user(req);
+	res.json(await undo_entry(audit_id(req.params.id), admin.id));
 });

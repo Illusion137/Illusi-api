@@ -104,8 +104,11 @@ The API and dashboard containers never get the Docker socket. Host-level work go
 
 ## Undo
 
-Merges and deletes record what they changed (entity snapshots, moved ids and relations, files kept back) in an undo
-table for 7 days; undo replays it in reverse. Files are only deleted from disk and the bucket once the window passes.
+Built on the audit log's `undo` column (no separate table): merges (tracks, albums, artists), entity and table-row
+edits, inserts and deletes, user role/verification changes and review dismissals can be undone from the Audit page for
+7 days (`GET/POST /admin/audit/:id/undo`). The preview shows what reverts; an entry changed again since (a later audit
+entry on the same ids that wasn't itself undone) is refused until the later change is undone. Not undoable: credit
+edits, media deletes (the file is gone), user deletes.
 
 ## Order
 
