@@ -15,6 +15,7 @@ import { entities_router } from './services/entities';
 import { lyrics_router } from './services/lyrics';
 import { media_router, public_media_router } from './services/media';
 import { playlists_router, public_artwork_router } from './services/playlists';
+import { animated_artwork_router } from './services/animated_artwork';
 import { releases_router } from './services/releases';
 import { soundtrack_router } from './services/soundtrack';
 import { soundcloud_router } from './services/soundcloud';
@@ -46,6 +47,7 @@ function api_v1() {
 	// Media files are public by resource id (the id is unguessable), so players stream them without a session.
 	api.use(public_media_router);
 	api.use(public_artwork_router);
+	api.use(animated_artwork_router);
 
 	// Everything below requires a valid access token and a confirmed email address.
 	api.use(require_auth, require_verified);

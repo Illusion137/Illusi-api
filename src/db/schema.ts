@@ -64,6 +64,10 @@ export const review_kind = pgEnum('review_kind', REVIEW_KINDS);
 export const REVIEW_STATUSES = ['OPEN', 'APPLIED', 'DISMISSED'] as const;
 export const review_status = pgEnum('review_status', REVIEW_STATUSES);
 
+/** `found`: files stored; `none`: Apple has no animated cover; `failed`: the lookup or download failed, retried sooner. */
+export const ANIMATED_ARTWORK_STATUSES = ['found', 'none', 'failed'] as const;
+export const animated_artwork_status = pgEnum('animated_artwork_status', ANIMATED_ARTWORK_STATUSES);
+
 export const PROVENANCE_SOURCES = ['contribute', 'sync_push', 'soundcloud', 'genius', 'youtube_music', 'media', 'research', 'itunes'] as const;
 export const provenance_source = pgEnum('provenance_source', PROVENANCE_SOURCES);
 
@@ -481,6 +485,39 @@ export const albums_table = pgTable('albums_table', {
 	index('albums_release_date_idx').on(table.release_date),
 	index('albums_name_key_idx').on(sql`illusi_name_key(${table.name})`),
 	index('albums_search_name_trgm_idx').using('gin', table.search_name.op('gin_trgm_ops'))
+]);
+/**
+ * Apple Music's animated album covers, re-hosted: one row per album with an Apple Music id once the background job
+ * (services/animated_artwork) has looked it up. Files are `<uuid>.mp4` under `MEDIA_DIR/animated_artwork/` (then the
+ * media bucket), public at `GET /animated_artwork/:file_id`.
+ */
+export const album_animated_artwork_table = pgTable('album_animated_artwork_table', {
+	album_id: uuid().primaryKey().references(() => albums_table.id, { onDelete: 'cascade' }),
+	/** The id it was looked up by: when the album's Apple Music id changes, it is looked up again. */
+	applemusic_id: varchar({ length: 32 }).notNull(),
+	status: animated_artwork_status().notNull(),
+	square_id: varchar({ length: 64 }),
+	square_width: integer(),
+	square_height: integer(),
+	/** Portrait (3:4) version for full-screen players. */
+	tall_id: varchar({ length: 64 }),
+	tall_width: integer(),
+	tall_height: integer(),
+	/** Apple's HLS playlists the files came from: a recheck that finds the same ones downloads nothing. */
+	square_source: varchar({ length: 512 }),
+	tall_source: varchar({ length: 512 }),
+	/** Apple's background color for the cover (hex, no `#`), for a placeholder while the video loads. */
+	bg_color: varchar({ length: 6 }),
+	/** Failures in a row; reset by any success. */
+	attempts: integer().notNull().default(0),
+	error: text(),
+	checked_at: timestamptz().notNull().defaultNow(),
+	next_check_at: timestamptz().notNull(),
+	...timestamps
+}, table => [
+	index('album_animated_artwork_next_check_at_idx').on(table.next_check_at),
+	index('album_animated_artwork_square_id_idx').on(table.square_id).where(sql`${table.square_id} is not null`),
+	index('album_animated_artwork_tall_id_idx').on(table.tall_id).where(sql`${table.tall_id} is not null`)
 ]);
 export const tracks_table = pgTable('tracks_table', {
 	id: uuid().primaryKey().references(() => service_ids_table.illusi_id),

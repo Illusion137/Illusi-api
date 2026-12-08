@@ -7,6 +7,7 @@ import { export_jobs_table, review_items_table, service_id_conflicts_table, trac
 import { is_draining, ping_database, uptime_s } from '../../core/health';
 import { LEADER_LOCKS } from '../../core/leader';
 import { check_health } from '../analyzer/client';
+import { animated_artwork_counts } from '../animated_artwork/store';
 import { backup_summary } from './backups';
 import { list_log_files } from './logs';
 
@@ -68,21 +69,23 @@ async function leaders() {
 }
 
 async function queues() {
-	const [review, conflicts, [backpacked], exports, [users]] = await Promise.all([
+	const [review, conflicts, [backpacked], exports, [users], animated_artwork] = await Promise.all([
 		db.select({ kind: review_items_table.kind, n: count() }).from(review_items_table).where(eq(review_items_table.status, 'OPEN')).groupBy(review_items_table.kind),
 		db.select({ status: service_id_conflicts_table.status, n: count() }).from(service_id_conflicts_table)
 			.where(inArray(service_id_conflicts_table.status, ['open', 'deferred'])).groupBy(service_id_conflicts_table.status),
 		db.select({ n: count() }).from(tracks_table).where(eq(tracks_table.backpacked, true)),
 		db.select({ status: export_jobs_table.status, n: count() }).from(export_jobs_table)
 			.where(inArray(export_jobs_table.status, ['PENDING', 'RUNNING', 'FAILED'])).groupBy(export_jobs_table.status),
-		db.select({ total: count(), unverified: sql<number>`(count(*) filter (where ${users_table.email_verified_at} is null))::int` }).from(users_table)
+		db.select({ total: count(), unverified: sql<number>`(count(*) filter (where ${users_table.email_verified_at} is null))::int` }).from(users_table),
+		animated_artwork_counts(db)
 	]);
 	return {
 		review: Object.fromEntries(review.map(r => [r.kind, r.n])),
 		service_id_conflicts: Object.fromEntries(conflicts.map(r => [r.status, r.n])),
 		backpacked_tracks: backpacked.n,
 		exports: Object.fromEntries(exports.map(r => [r.status, r.n])),
-		users
+		users,
+		animated_artwork
 	};
 }
 

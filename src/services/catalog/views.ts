@@ -10,6 +10,8 @@ import {
 import { SERVICE_ID_COLUMNS } from '../../core/service_ids';
 import type { ServiceIdColumn } from '../../core/service_ids';
 import { best_thumbnail } from '../../core/thumbnails';
+import { animated_artwork_of } from '../animated_artwork/store';
+import type { AnimatedArtwork } from '../animated_artwork/store';
 import { resolve_playlist_track_ids } from '../playlists';
 import { load_album_bundles, load_artist_bundles, load_track_bundles } from '../sync/rows';
 import { empty_rows } from '../sync/types';
@@ -22,7 +24,14 @@ type PlaylistRow = typeof playlists_table.$inferSelect;
 type SampleRow = SyncRows['sample_data'][number];
 
 export interface ArtistRef { id: string; name: string }
-export interface AlbumRef { id: string; name: string; album_type: AlbumRow['album_type']; release_date: Date | null }
+export interface AlbumRef {
+	id: string;
+	name: string;
+	album_type: AlbumRow['album_type'];
+	release_date: Date | null;
+	/** Apple Music's animated cover, re-hosted; null when there is none (yet). */
+	animated_artwork: AnimatedArtwork | null;
+}
 export interface ViewThumbnail { url: string; width: number | null; height: number | null }
 export type ServiceIdValues = Partial<Record<ServiceIdColumn, string | number | null>>;
 
@@ -57,6 +66,8 @@ export interface AlbumView extends AlbumRow {
 	service_ids: ServiceIdValues;
 	thumbnails: ViewThumbnail[];
 	itunes: ItunesFields | null;
+	/** Apple Music's animated cover, re-hosted; null when there is none (yet). */
+	animated_artwork: AnimatedArtwork | null;
 	redirected_from?: string;
 }
 export interface ArtistView extends ArtistRow {
@@ -129,7 +140,7 @@ export async function track_views(ex: Executor, user_id: string, track_ids: read
 	if (rows.tracks.length === 0) return out;
 
 	const album_ids = [...new Set(rows.tracks.flatMap(t => (t.album_id ? [t.album_id] : [])))];
-	const [artists, albums, overlay, plays, media, lyrics] = await all_queries(ex, [
+	const [artists, albums, overlay, plays, media, lyrics, animated] = await all_queries(ex, [
 		artist_refs(ex, rows.tracks_artists.map(r => r.artist_id)),
 		album_ids.length === 0
 			? Promise.resolve([])
@@ -143,7 +154,8 @@ export async function track_views(ex: Executor, user_id: string, track_ids: read
 			.groupBy(track_plays_table.track_id),
 		ex.select({ track_id: media_table.track_id, resource_id: media_table.resource_id }).from(media_table)
 			.where(inArray(media_table.track_id, ids)).orderBy(asc(media_table.created_at), asc(media_table.id)),
-		ex.selectDistinct({ track_id: track_lyrics_table.track_id }).from(track_lyrics_table).where(inArray(track_lyrics_table.track_id, ids))
+		ex.selectDistinct({ track_id: track_lyrics_table.track_id }).from(track_lyrics_table).where(inArray(track_lyrics_table.track_id, ids)),
+		animated_artwork_of(ex, album_ids)
 	]);
 
 	const parts = common_parts(rows);
@@ -151,7 +163,7 @@ export async function track_views(ex: Executor, user_id: string, track_ids: read
 		[...rows.tracks_artists].sort((a, b) => a.created_at.getTime() - b.created_at.getTime() || a.artist_id.localeCompare(b.artist_id)),
 		r => r.track_id
 	);
-	const album_by_id = new Map(albums.map(a => [a.id, a]));
+	const album_by_id = new Map(albums.map(a => [a.id, { ...a, animated_artwork: animated.get(a.id) ?? null }]));
 	const numbers = group(rows.album_tracks, r => r.track_id);
 	const producers = group(rows.tracks_producers, r => r.track_id);
 	const samples = new Map(rows.sample_data.map(r => [r.id, r]));
@@ -229,6 +241,7 @@ export async function album_views(ex: Executor, album_ids: readonly string[]): P
 		...rows.artist_albums.map(r => r.artist_id)
 	]);
 	const parts = common_parts(rows);
+	const animated = await animated_artwork_of(ex, rows.albums.map(a => a.id));
 	const track_artwork = await album_track_artwork(ex, rows.albums.map(a => a.id).filter((id) => {
 		const own = parts(id);
 		return own.thumbnails.length === 0 && !own.itunes?.artwork_url;
@@ -244,6 +257,7 @@ export async function album_views(ex: Executor, album_ids: readonly string[]): P
 			artist: album.artist_id ? (artists.get(album.artist_id) ?? null) : null,
 			artists: [...new Set(credited)].flatMap(id => artists.get(id) ?? []),
 			...parts(album.id),
+			animated_artwork: animated.get(album.id) ?? null,
 			...(track_artwork.has(album.id) ? { thumbnails: track_artwork.get(album.id)! } : {})
 		});
 	}

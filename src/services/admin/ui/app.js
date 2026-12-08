@@ -550,7 +550,8 @@ function status_cards(s) {
 					['Service id conflicts', `${s.queues.service_id_conflicts.open ?? 0} open · ${s.queues.service_id_conflicts.deferred ?? 0} deferred`],
 					['Backpacked tracks', h('a', { href: '#/backpack' }, String(s.queues.backpacked_tracks))],
 					['Exports', `${s.queues.exports.PENDING ?? 0} pending · ${s.queues.exports.RUNNING ?? 0} running · ${s.queues.exports.FAILED ?? 0} failed`],
-					['Users', h('a', { href: '#/users' }, `${s.queues.users.total} (${s.queues.users.unverified} unverified)`)]
+					['Users', h('a', { href: '#/users' }, `${s.queues.users.total} (${s.queues.users.unverified} unverified)`)],
+					['Animated covers', `${s.queues.animated_artwork.found ?? 0} found · ${s.queues.animated_artwork.none ?? 0} none · ${s.queues.animated_artwork.failed ?? 0} failed`]
 				])),
 			h('div', { class: 'card' },
 				h('h2', null, 'Leader roles'),

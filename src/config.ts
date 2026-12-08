@@ -101,6 +101,19 @@ const schema = z.object({
 	BACKUP_S3_SECRET_KEY: z.string().default(''),
 	BACKUP_S3_REGION: z.string().default('us-east-1'),
 	BACKUP_S3_DB_PREFIX: z.string().default('db'),
+	/**
+	 * Animated album covers from Apple Music (services/animated_artwork). Every request to Apple (token, lookups, video)
+	 * waits at least this long after the previous one; never below one per second. A batch of 0 turns the job off.
+	 */
+	ANIMATED_ARTWORK_REQUEST_INTERVAL_MS: z.coerce.number().int().min(1000).default(1500),
+	ANIMATED_ARTWORK_BATCH: num(50),
+	/** Pause between passes once nothing is due. */
+	ANIMATED_ARTWORK_IDLE_MIN: num(60),
+	/** Longest side of the rendition kept (the largest H.264 one at or under this). */
+	ANIMATED_ARTWORK_MAX_PX: num(1080),
+	/** Recheck an album with a cover after this many days, one without after ANIMATED_ARTWORK_RECHECK_NONE_DAYS. */
+	ANIMATED_ARTWORK_RECHECK_FOUND_DAYS: num(90),
+	ANIMATED_ARTWORK_RECHECK_NONE_DAYS: num(30),
 	/** Below this much free disk space an error goes to Sentry (time to upgrade storage). */
 	DISK_WARN_FREE_GB: num(10),
 	/** Below this much free disk space every file upload is refused with 507; database writes continue. */

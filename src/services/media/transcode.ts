@@ -130,3 +130,23 @@ export async function normalize_image(input: string, output: string, max_px: num
 		throw err;
 	}
 }
+
+/**
+ * Remuxes a fragmented MP4 (an HLS rendition) into a plain MP4 with its index at the front, keeping only the first video
+ * stream and nothing else: no re-encoding. Rejects with ffmpeg's error; the caller owns both files.
+ */
+export async function remux_video(input: string, output: string): Promise<void> {
+	try {
+		await with_slot(async () => {
+			await run('ffmpeg', [
+				'-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+				'-i', input,
+				'-map', '0:v:0', '-c', 'copy', '-an', '-sn', '-dn', '-map_metadata', '-1',
+				'-movflags', '+faststart', '-f', 'mp4', output
+			], config.MEDIA_TRANSCODE_TIMEOUT_MS);
+		});
+	} catch (err) {
+		await rm(output, { force: true });
+		throw err;
+	}
+}
