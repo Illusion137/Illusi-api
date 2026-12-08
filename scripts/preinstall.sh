@@ -11,7 +11,7 @@
 # (run scripts/upload-env.sh from your machine first to use your own .env, database password included);
 # installs systemd timers for certificate renewal, nightly Postgres backups, moving media to its bucket, a monthly restore test
 # and image cleanup (each reported to a Sentry Cron Monitor through scripts/cron.sh when SENTRY_DSN is set); then
-# runs the first deploy and issues the TLS certificate. Re-running only fills in what's missing.
+# runs the first deploy (skipped once the host has one) and issues the TLS certificate. Re-running only fills in what's missing.
 #
 # Env:
 #   DOMAIN, LETSENCRYPT_EMAIL   required on the first run unless .env was uploaded first (stored in .env afterwards)
@@ -299,7 +299,10 @@ if [[ "${SKIP_DEPLOY:-0}" == 1 ]]; then
 fi
 
 log "first deploy"
-if [[ -n "${GHCR_TOKEN:-}" ]] || as_app docker manifest inspect "${API_IMAGE}:latest" >/dev/null 2>&1; then
+if grep -qE '^API_TAG=.+' "$APP_DIR/.env.deploy" 2>/dev/null; then
+	# Re-running on a live host must not roll it to the registry's :latest (CI may be off and those images stale).
+	echo "already deployed ($(grep -E '^API_TAG=' "$APP_DIR/.env.deploy" | cut -d= -f2)); skipping. Deploy with scripts/force-deploy.sh."
+elif [[ -n "${GHCR_TOKEN:-}" ]] || as_app docker manifest inspect "${API_IMAGE}:latest" >/dev/null 2>&1; then
 	as_app "$APP_DIR/scripts/deploy.sh" --skip-git latest
 else
 	echo "registry images not reachable; building on this host instead"
