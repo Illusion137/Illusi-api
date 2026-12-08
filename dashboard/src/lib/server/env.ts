@@ -26,7 +26,10 @@ type Env = z.infer<typeof schema>;
 
 let parsed: Env | undefined;
 
+/** Compose passes `${X:-}` as an empty string for anything .env leaves out: that means unset, not an invalid value. */
+const set_only = (vars: NodeJS.ProcessEnv) => Object.fromEntries(Object.entries(vars).filter(([, v]) => v !== undefined && v !== ''));
+
 /** Read on first use, so building the app needs none of it. */
 export const env = new Proxy({} as Env, {
-	get: (_target, key: keyof Env) => (parsed ??= schema.parse(process.env))[key]
+	get: (_target, key: keyof Env) => (parsed ??= schema.parse(set_only(process.env)))[key]
 });

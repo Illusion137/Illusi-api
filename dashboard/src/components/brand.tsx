@@ -1,10 +1,10 @@
 import { cn } from '@/lib/utils';
 
-/** "illusi" in the app's own display face; the dot of the last i carries the brand gradient. */
+/** "illusi" in the dashboard's own face (the app's display font, with its heart dots, sits oddly beside Plex); the last letter carries the brand color. */
 export function Wordmark({ className }: { className?: string }) {
 	return (
-		<span className={cn('font-brand leading-none tracking-tight text-foreground', className)} aria-label="Illusi">
-			illus<span className="bg-gradient-to-b from-brand-2 to-brand bg-clip-text text-transparent">i</span>
+		<span className={cn('font-sans font-semibold leading-none tracking-[-0.03em] text-foreground', className)} aria-label="Illusi">
+			illus<span className="text-brand">i</span>
 		</span>
 	);
 }

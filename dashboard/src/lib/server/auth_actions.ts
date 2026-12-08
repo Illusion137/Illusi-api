@@ -18,15 +18,18 @@ export async function sign_in(_prev: SignInState, form: FormData): Promise<SignI
 	const password = String(form.get('password') ?? '');
 	if (!email || !password) return { error: 'Enter your email and password.', email };
 
+	// Read before the request: a configuration error must surface as one, not as "unreachable".
+	const api_url = env.ILLUSI_API_URL;
 	let res: Response;
 	try {
-		res = await fetch(`${env.ILLUSI_API_URL}/auth/login`, {
+		res = await fetch(`${api_url}/auth/login`, {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ email, password, device_name: 'Admin dashboard' }),
 			signal: AbortSignal.timeout(15_000)
 		});
-	} catch {
+	} catch (err) {
+		console.error('sign-in: the API is unreachable', err);
 		return { error: 'The API is unreachable.', email };
 	}
 	if (res.status === 401) return { error: 'Wrong email or password.', email };
