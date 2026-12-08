@@ -43,6 +43,8 @@ export interface EventMap {
 	user_deleted: { user_id: string };
 	/** A data export was requested; wakes the export runner wherever it runs. Reaches every API process. */
 	export_requested: { id: string };
+	/** An admin paused, resumed, tuned or asked to run a background job: its process re-reads `job_states_table`. */
+	job_control: { name: string };
 }
 
 export type EventName = keyof EventMap;
@@ -50,7 +52,7 @@ export type EventName = keyof EventMap;
 /** Postgres channel that carries events between processes (API replicas, the reconcile worker). */
 const CHANNEL = 'illusi_events';
 /** Events that are also published to every other process once emitted here. */
-const BROADCAST: ReadonlySet<EventName> = new Set<EventName>(['user_library_changed', 'user_deleted', 'export_requested', 'media_inserted', 'lyrics_stored', 'alignment_requested', 'metadata_changed']);
+const BROADCAST: ReadonlySet<EventName> = new Set<EventName>(['user_library_changed', 'user_deleted', 'export_requested', 'media_inserted', 'lyrics_stored', 'alignment_requested', 'metadata_changed', 'job_control']);
 /** Marks this process's own notifications, which it already handled locally. */
 const ORIGIN = randomUUID();
 const RECONNECT_MS = 2_000;

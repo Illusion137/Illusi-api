@@ -1,6 +1,7 @@
 import { config } from '../../config';
 import { db } from '../../db';
 import { on, PendingEvents } from '../../core/events';
+import { job } from '../../core/jobs';
 import { logger } from '../../core/log';
 import { chunk } from './batching';
 import { ITunesClient, ITunesDropError, ITunesStoppedError } from './client';
@@ -25,6 +26,8 @@ const ERROR_PAUSE_MS = 5_000;
 interface KnownId { illusi_id: string; entity_type: EntityType; applemusic_id: string }
 
 /** The process-wide iTunes queue and its background drain loop. */
+const tracker = job('itunes');
+
 export class ITunesService {
 	private readonly client = new ITunesClient();
 	private readonly queue = new WorkQueue(parse_lane_ratio(config.ITUNES_LIVE_TO_BACKFILL));
@@ -42,11 +45,16 @@ export class ITunesService {
 		this.client.start();
 		this.backfill = { phase: 0, after: undefined, done: false };
 		this.listen();
-		this.loop = this.drain().catch((err: unknown) => log.error('queue loop crashed', err));
+		tracker.on_run_now(() => this.wake?.());
+		this.loop = tracker.started()
+			.then(() => this.drain())
+			.catch((err: unknown) => log.error('queue loop crashed', err))
+			.finally(() => tracker.stopped());
 	}
 
 	async stop() {
 		this.running = false;
+		tracker.halt();
 		this.client.stop();
 		this.wake?.();
 		await this.loop;
@@ -130,16 +138,24 @@ export class ITunesService {
 	private async drain() {
 		while (this.running) {
 			try {
+				await tracker.gate();
+				if (!this.running) break;
 				await this.refill_backfill();
 				const batch = this.queue.take();
+				tracker.set_queue(this.queue.size());
 				if (batch.length === 0) {
+					tracker.waiting();
 					await this.idle();
 					continue;
 				}
+				const ids = batch.flatMap(b => b.illusi_ids);
+				tracker.begin(`${batch.length} ${batch[0].entity_type} lookup${batch.length === 1 ? '' : 's'} (${ids.slice(0, 3).join(', ')}${ids.length > 3 ? ', …' : ''})`);
 				await this.process(batch);
+				tracker.succeed(batch.length);
 			} catch (err) {
 				if (err instanceof ITunesStoppedError) break;
 				log.error('queue iteration failed', err);
+				tracker.error(err, new Date(Date.now() + ERROR_PAUSE_MS));
 				if (this.running) await this.idle(ERROR_PAUSE_MS);
 			}
 		}

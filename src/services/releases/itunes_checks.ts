@@ -8,6 +8,7 @@
 import type { ITunesCollection, ITunesTrack } from '@origin/itunes/itunes';
 import { config } from '../../config';
 import { db } from '../../db';
+import { job } from '../../core/jobs';
 import { logger } from '../../core/log';
 import { ProvenanceLog } from '../../core/provenance';
 import { itunes_thumbnails } from '../../core/thumbnails';
@@ -116,6 +117,8 @@ export async function check_artist(lookups: ITunesLookups, artist_id: string, ap
 	return result.created;
 }
 
+const tracker = job('release_checks');
+
 let running = false;
 let loop: Promise<void> | null = null;
 let wake: (() => void) | null = null;
@@ -130,37 +133,52 @@ function idle(ms: number) {
 /** One pass over the due artists, oldest check first. An artist that fails is retried on a later pass. */
 export async function check_due_artists(lookups: ITunesLookups = itunes_lookups, now = new Date()): Promise<void> {
 	const checked_before = new Date(now.getTime() - config.NEW_RELEASES_RECHECK_HOURS * 3_600_000);
-	for (const { artist_id, applemusic_id } of await due_applemusic_artists(db, checked_before, config.NEW_RELEASES_SERVER_BATCH)) {
+	if (lookups === itunes_lookups) await tracker.gate();
+	const due = await due_applemusic_artists(db, checked_before, tracker.setting('batch', config.NEW_RELEASES_SERVER_BATCH));
+	for (const [i, { artist_id, applemusic_id }] of due.entries()) {
+		if (lookups === itunes_lookups) await tracker.gate();
 		if (!running && lookups === itunes_lookups) return;
+		tracker.set_queue(due.length - i);
+		tracker.begin(`artist ${artist_id}`);
 		try {
 			const added = await check_artist(lookups, artist_id, applemusic_id, now);
 			if (added > 0) log.info(`added ${added} new release(s) of artist ${artist_id}`);
+			tracker.succeed();
 		} catch (err) {
 			if (err instanceof ITunesStoppedError) throw err;
 			log.warn(`release check of artist ${artist_id} failed`, err instanceof Error ? err.message : err);
+			tracker.fail(artist_id, err);
 		}
 	}
+	tracker.set_queue(0);
 }
 
 /** Starts the background loop. Runs after the iTunes service, whose request gate it uses. */
 export async function start(): Promise<void> {
 	if (running || config.NEW_RELEASES_SERVER_INTERVAL_MIN <= 0 || config.NEW_RELEASES_SERVER_BATCH <= 0) return;
 	running = true;
+	await tracker.started();
+	tracker.on_run_now(() => wake?.());
 	loop = (async () => {
 		while (running) {
+			const interval_ms = tracker.setting('interval_min', config.NEW_RELEASES_SERVER_INTERVAL_MIN) * 60_000;
 			try {
 				await check_due_artists();
+				tracker.waiting(new Date(Date.now() + interval_ms));
 			} catch (err) {
 				if (err instanceof ITunesStoppedError) break;
 				log.error('release check pass failed', err);
+				tracker.error(err, new Date(Date.now() + interval_ms));
 			}
-			if (running) await idle(config.NEW_RELEASES_SERVER_INTERVAL_MIN * 60_000);
+			if (running) await idle(interval_ms);
 		}
+		await tracker.stopped();
 	})();
 }
 
 export async function stop(): Promise<void> {
 	running = false;
+	tracker.halt();
 	wake?.();
 	await loop;
 	loop = null;

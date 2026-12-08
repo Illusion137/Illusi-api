@@ -449,6 +449,45 @@ export const audit_log_table = pgTable('audit_log_table', {
 	created_at: timestamptz().notNull().defaultNow()
 }, table => [index('audit_log_entity_idx').on(table.entity_table, table.entity_id)]);
 
+/**
+ * One row per background job (`src/core/jobs.ts`): what it's doing, reported by the process running it, and the
+ * controls an admin sets (pause, settings), which that process reads back.
+ */
+export const job_states_table = pgTable('job_states_table', {
+	name: varchar({ length: 64 }).primaryKey(),
+	/** working, waiting (idle until `next_run_at`), paused, stopped, error */
+	state: varchar({ length: 16 }).notNull(),
+	current: text(),
+	queue: integer(),
+	processed: integer().notNull().default(0),
+	failed: integer().notNull().default(0),
+	/** Items finished in the last 15 minutes. */
+	recent: integer().notNull().default(0),
+	last_error: text(),
+	last_error_at: timestamptz(),
+	next_run_at: timestamptz(),
+	started_at: timestamptz(),
+	/** Which process runs it (hostname:pid). */
+	host: varchar({ length: 128 }),
+	heartbeat_at: timestamptz(),
+	paused: boolean().notNull().default(false),
+	/** Runtime tuning the job reads (batch sizes, intervals); missing keys use the config defaults. */
+	settings: jsonb().$type<Record<string, number>>().notNull().default({}),
+	...timestamps
+});
+
+/** Recent failures of background jobs, grouped by `error_key` in the dashboard's failure inbox. */
+export const job_failures_table = pgTable('job_failures_table', {
+	id: integer().primaryKey().generatedAlwaysAsIdentity(),
+	job: varchar({ length: 64 }).notNull(),
+	/** What failed: an entity id or another short reference. */
+	item: varchar({ length: 256 }),
+	error: text().notNull(),
+	/** The error with ids and numbers taken out, so the same failure groups together. */
+	error_key: varchar({ length: 160 }).notNull(),
+	created_at: timestamptz().notNull().defaultNow()
+}, table => [index('job_failures_job_key_idx').on(table.job, table.error_key), index('job_failures_created_at_idx').on(table.created_at)]);
+
 export const thumbnails_table = pgTable('thumbnails_table', {
 	id: uuid(),
 	url: varchar({ length: 512 }).primaryKey(),

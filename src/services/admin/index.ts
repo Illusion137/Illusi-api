@@ -21,6 +21,7 @@ import { admin_update_entity, parse_entity_patch, resolve_table } from './entiti
 import { list_log_files, logs_query_schema, read_logs } from './logs';
 import { merge_entities, merge_entities_schema, merge_tracks, merge_tracks_schema } from './merge';
 import { apply_body_schema, apply_review, dismiss_review, list_query_schema, list_review } from './review';
+import { dismiss_failures, failure_group_schema, failures_query_schema, job_name, job_patch_schema, list_failures, list_jobs, retry_failures, run_job_now, update_job } from './jobs';
 import { system_status } from './status';
 import { undo_entry, undo_preview } from './undo';
 import { delete_row, get_row, insert_row, list_rows, list_tables, preview_delete, preview_row, row_insert_schema, row_patch_schema, rows_query_schema, update_row } from './tables';
@@ -285,4 +286,34 @@ admin_router.get('/audit/:id/undo', async (req, res) => {
 admin_router.post('/audit/:id/undo', async (req, res) => {
 	const admin = require_user(req);
 	res.json(await undo_entry(audit_id(req.params.id), admin.id));
+});
+
+admin_router.get('/jobs', async (_req, res) => {
+	res.set('Cache-Control', 'no-store').json({ jobs: await list_jobs() });
+});
+
+admin_router.patch('/jobs/:name', async (req, res) => {
+	const admin = require_user(req);
+	await update_job(job_name(req.params.name), parse_body(job_patch_schema, req.body), admin.id);
+	res.status(204).end();
+});
+
+admin_router.post('/jobs/:name/run', async (req, res) => {
+	const admin = require_user(req);
+	await run_job_now(job_name(req.params.name), admin.id);
+	res.status(202).end();
+});
+
+admin_router.get('/job_failures', async (req, res) => {
+	res.set('Cache-Control', 'no-store').json({ groups: await list_failures(parse_query(failures_query_schema, req.query)) });
+});
+
+admin_router.post('/job_failures/dismiss', async (req, res) => {
+	const admin = require_user(req);
+	res.json(await dismiss_failures(parse_body(failure_group_schema, req.body), admin.id));
+});
+
+admin_router.post('/job_failures/retry', async (req, res) => {
+	const admin = require_user(req);
+	res.json(await retry_failures(parse_body(failure_group_schema, req.body), admin.id));
 });

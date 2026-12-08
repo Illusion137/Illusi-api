@@ -14,6 +14,9 @@ vi.mock('@sentry/node', () => ({ withMonitor: mocks.with_monitor, captureCheckIn
 vi.mock('../core/log', () => ({ logger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: mocks.log_error }) }));
 vi.mock('../db', () => ({ db: { $client: { end: mocks.end } } }));
 vi.mock('./reconcile/run', () => ({ run_pass: mocks.run_pass }));
+vi.mock('../core/jobs', () => ({
+	job: () => ({ started: async () => undefined, stopped: async () => undefined, halt: () => undefined, gate: async () => undefined, on_run_now: () => undefined, begin: () => undefined, succeed: () => undefined, waiting: () => undefined, error: () => undefined })
+}));
 
 const report = (over: Record<string, unknown> = {}) => ({ mode: 'incremental', dry_run: false, locked: true, groups: 0, ...over });
 
@@ -89,7 +92,8 @@ describe('reconcile worker scheduler', () => {
 		await vi.waitFor(() => expect(mocks.run_pass).toHaveBeenCalledTimes(1));
 		mocks.end.mockClear();
 		stop();
-		expect(mocks.end).toHaveBeenCalledTimes(1);
+		// The job's last state is written first.
+		await vi.waitFor(() => expect(mocks.end).toHaveBeenCalledTimes(1));
 	});
 
 	it('runs the nightly full pass once the configured hour has passed', async () => {

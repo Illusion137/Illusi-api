@@ -13,6 +13,7 @@ import { config } from '../../config';
 import { db } from '../../db';
 import { free_bytes } from '../../core/disk';
 import { HttpError } from '../../core/http';
+import { job } from '../../core/jobs';
 import { logger } from '../../core/log';
 import { send_image_file } from '../playlists';
 import { remux_video } from '../media/transcode';
@@ -32,6 +33,8 @@ const THROTTLE_PAUSE_MS = 3_600_000;
 /** First retry after a failure; doubles per failure in a row, up to the "none" recheck interval. */
 const RETRY_BASE_MS = 6 * 3_600_000;
 /** Downloads stop while less than this is free (uploads stop at DISK_MIN_FREE_GB). */
+const tracker = job('animated_artwork');
+
 const MIN_FREE_BYTES = () => (config.DISK_WARN_FREE_GB * 1024 ** 3);
 
 type Shape = 'square' | 'tall';
@@ -116,6 +119,7 @@ export async function process_album(album: DueAlbum, now = new Date()): Promise<
 		await remove_animated_artwork_files(created);
 		if (err instanceof AppleThrottledError) throw err;
 		const message = err instanceof Error ? err.message : String(err);
+		tracker.fail(album.album_id, message);
 		const attempts = (old?.attempts ?? 0) + 1;
 		const retry_ms = Math.min(RETRY_BASE_MS * 2 ** (attempts - 1), config.ANIMATED_ARTWORK_RECHECK_NONE_DAYS * DAY_MS);
 		log.warn(`animated artwork of album ${album.album_id} failed`, { applemusic_id: album.applemusic_id, attempts, error: message });
@@ -142,12 +146,18 @@ function idle(ms: number) {
 
 /** One batch of due albums; returns how many were looked up. */
 export async function run_batch(now = new Date()): Promise<number> {
-	const albums = await due_albums(db, config.ANIMATED_ARTWORK_BATCH, now);
+	// Paused before the batch is picked: settings changed meanwhile apply to it.
+	await tracker.gate();
+	const albums = await due_albums(db, tracker.setting('batch', config.ANIMATED_ARTWORK_BATCH), now);
 	const counts: Partial<Record<string, number>> = {};
 	let done = 0;
-	for (const album of albums) {
+	for (const [i, album] of albums.entries()) {
+		await tracker.gate();
 		if (!running) break;
+		tracker.set_queue(albums.length - i);
+		tracker.begin(`album ${album.album_id}`);
 		const kind = await process_album(album);
+		if (kind !== 'failed') tracker.succeed();
 		counts[kind] = (counts[kind] ?? 0) + 1;
 		done++;
 	}
@@ -159,27 +169,32 @@ export async function run_batch(now = new Date()): Promise<number> {
 export async function start(): Promise<void> {
 	if (running || config.ANIMATED_ARTWORK_BATCH <= 0) return;
 	running = true;
+	await tracker.started();
+	tracker.on_run_now(() => wake?.());
 	loop = (async () => {
 		while (running) {
 			let pause_ms = 0;
 			try {
-				if (await run_batch() === 0) pause_ms = config.ANIMATED_ARTWORK_IDLE_MIN * 60_000;
-			} catch (err) {
-				if (err instanceof AppleThrottledError) {
-					log.warn(`${err.message}; pausing for an hour`);
-					pause_ms = THROTTLE_PAUSE_MS;
-				} else {
-					log.error('animated artwork batch failed', err);
-					pause_ms = 5 * 60_000;
+				if (await run_batch() === 0) {
+					pause_ms = tracker.setting('idle_min', config.ANIMATED_ARTWORK_IDLE_MIN) * 60_000;
+					tracker.set_queue(0);
+					tracker.waiting(new Date(Date.now() + pause_ms));
 				}
+			} catch (err) {
+				pause_ms = err instanceof AppleThrottledError ? THROTTLE_PAUSE_MS : 5 * 60_000;
+				if (err instanceof AppleThrottledError) log.warn(`${err.message}; pausing for an hour`);
+				else log.error('animated artwork batch failed', err);
+				tracker.error(err, new Date(Date.now() + pause_ms));
 			}
 			if (running && pause_ms > 0) await idle(pause_ms);
 		}
+		await tracker.stopped();
 	})();
 }
 
 export async function stop(): Promise<void> {
 	running = false;
+	tracker.halt();
 	wake?.();
 	await loop;
 	loop = null;

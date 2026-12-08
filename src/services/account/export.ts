@@ -14,6 +14,7 @@ import {
 } from '../../db/schema';
 import { free_bytes } from '../../core/disk';
 import { on } from '../../core/events';
+import { job as job_tracker } from '../../core/jobs';
 import { logger } from '../../core/log';
 import { track_views } from '../catalog/views';
 import { load_user } from '../sync/rows';
@@ -253,6 +254,8 @@ async function finish(id: string, values: Partial<ExportJob>) {
 	return db.update(export_jobs_table).set({ finished_at: new Date(), ...values }).where(eq(export_jobs_table.id, id)).returning({ id: export_jobs_table.id });
 }
 
+const tracker = job_tracker('exports');
+
 export async function run_job(job: ExportJob): Promise<void> {
 	await mkdir(exports_dir(), { recursive: true });
 	const file_name = `${job.id}.json.gz`;
@@ -262,6 +265,7 @@ export async function run_job(job: ExportJob): Promise<void> {
 		if (await free_bytes().then(b => b < config.DISK_MIN_FREE_GB * GB, () => false)) {
 			await finish(job.id, { status: 'FAILED', error: 'server storage is full; try again later' });
 			log.warn('export refused: disk full', { job_id: job.id });
+			tracker.fail(job.id, 'server storage is full');
 			return;
 		}
 		const started = performance.now();
@@ -277,7 +281,9 @@ export async function run_job(job: ExportJob): Promise<void> {
 		// The account was deleted meanwhile: its job row went with it.
 		if (updated.length === 0) await rm(file, { force: true });
 		else log.info('export ready', { job_id: job.id, user_id: job.user_id, bytes: size, duration_ms: Math.round(performance.now() - started) });
+		tracker.succeed();
 	} catch (err) {
+		tracker.fail(job.id, err);
 		await rm(part, { force: true });
 		await rm(file, { force: true });
 		log.error('export failed', { job_id: job.id, user_id: job.user_id, err });
@@ -317,9 +323,12 @@ async function loop() {
 			log.warn('could not claim an export job', err);
 		}
 		if (job) {
+			await tracker.gate();
+			tracker.begin(`export ${job.id}`);
 			await run_job(job);
 			continue;
 		}
+		tracker.waiting(new Date(Date.now() + POLL_MS));
 		await new Promise<void>((resolve) => {
 			const timer = setTimeout(resolve, POLL_MS);
 			wake = () => {
@@ -340,7 +349,9 @@ export async function start(): Promise<void> {
 	await db.update(export_jobs_table).set({ status: 'PENDING', started_at: null }).where(eq(export_jobs_table.status, 'RUNNING'));
 	await cleanup_exports().catch((err: unknown) => log.warn('export cleanup failed', err));
 	running = true;
-	loop_done = loop();
+	await tracker.started();
+	tracker.on_run_now(() => wake?.());
+	loop_done = loop().finally(() => tracker.stopped());
 	cleanup_timer = setInterval(() => {
 		cleanup_exports().catch((err: unknown) => log.warn('export cleanup failed', err));
 	}, CLEANUP_EVERY_MS);
@@ -350,6 +361,7 @@ export async function start(): Promise<void> {
 /** Stops after the current job, waiting at most a few seconds: an unfinished job is queued again by the next leader. */
 export async function stop(): Promise<void> {
 	running = false;
+	tracker.halt();
 	clearInterval(cleanup_timer);
 	wake?.();
 	await Promise.race([loop_done, new Promise(resolve => setTimeout(resolve, STOP_WAIT_MS).unref())]);

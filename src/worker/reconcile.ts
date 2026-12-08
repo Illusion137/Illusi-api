@@ -3,6 +3,7 @@ import '../instrument';
 import * as Sentry from '@sentry/node';
 import { config } from '../config';
 import { db } from '../db';
+import { job } from '../core/jobs';
 import { logger } from '../core/log';
 import { full_pass_due, local_day, parse_args } from './reconcile/cli';
 import { run_pass } from './reconcile/run';
@@ -58,12 +59,24 @@ async function main() {
 		if (stopping) return;
 		stopping = true;
 		log.info('stopping');
+		tracker.halt();
 		if (timer) clearTimeout(timer);
 		// A running pass finishes its current group transaction and the tick loop ends the pool.
-		if (!running) void db.$client.end();
+		if (!running) void tracker.stopped().finally(() => db.$client.end());
 	};
 	process.on('SIGINT', stop);
 	process.on('SIGTERM', stop);
+
+	// Reports to the dashboard's jobs board; with no event bridge here, controls arrive with its 5 s refresh.
+	const tracker = job('reconcile');
+	await tracker.started();
+	tracker.on_run_now(() => {
+		last_incremental = 0;
+		if (!running && timer) {
+			clearTimeout(timer);
+			void tick();
+		}
+	});
 
 	if (opts.initial === 'full') last_full_day = local_day(new Date());
 	if (opts.initial) await pass(opts.initial);
@@ -74,20 +87,24 @@ async function main() {
 	const tick = async () => {
 		running = true;
 		try {
+			await tracker.gate();
 			const now = new Date();
-			if (full_pass_due(now, last_full_day, config.RECONCILE_FULL_HOUR)) {
-				last_full_day = local_day(now);
-				await pass('full');
+			const mode = stopping ? null : full_pass_due(now, last_full_day, config.RECONCILE_FULL_HOUR) ? 'full' : Date.now() - last_incremental >= interval_ms ? 'incremental' : null;
+			if (mode) {
+				if (mode === 'full') last_full_day = local_day(now);
 				last_incremental = Date.now();
-			} else if (Date.now() - last_incremental >= interval_ms) {
-				last_incremental = Date.now();
-				await pass('incremental');
+				tracker.begin(`${mode} pass`);
+				await pass(mode);
+				tracker.succeed();
 			}
+			tracker.waiting(new Date(last_incremental + interval_ms));
 		} catch (err) {
 			log.error('pass failed', err);
+			tracker.error(err, new Date(Date.now() + TICK_MS));
 		}
 		running = false;
 		if (stopping) {
+			await tracker.stopped();
 			await db.$client.end();
 			return;
 		}

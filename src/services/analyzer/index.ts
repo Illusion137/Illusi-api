@@ -5,6 +5,7 @@ import path from 'node:path';
 import { config } from '../../config';
 import { db } from '../../db';
 import { on } from '../../core/events';
+import { job as job_tracker } from '../../core/jobs';
 import { logger } from '../../core/log';
 import { remote_media_url } from '../media/remote';
 import { rebuild_stale_vectors } from '../vectors';
@@ -51,6 +52,9 @@ function job_order(a: Job, b: Job): number {
 		|| b.priority.plays - a.priority.plays || b.priority.views - a.priority.views;
 }
 const queue = new JobQueue<Job>(job_key, job_order);
+const tracker = job_tracker('analyzer');
+/** Jobs whose failure was already reported to the tracker. */
+const failed_jobs = new WeakSet<Job>();
 let tmp_dir = path.resolve(config.ANALYZER_TMP_DIR);
 let media_dir = path.resolve(config.MEDIA_DIR);
 
@@ -216,6 +220,8 @@ async function handle_failure(job: Job, err: unknown, signal: AbortSignal, where
 		return true;
 	}
 	const what = job.kind === 'vocals' ? 'vocal detection' : job.kind === 'alignment' ? 'alignment analysis' : 'analysis';
+	failed_jobs.add(job);
+	tracker.fail(job.track_id, `${job.kind} ${failure.kind}${failure.detail ? `: ${failure.detail}` : ''}`);
 	if (ANALYZER_FAILURES.has(failure.kind)) log.error(`${what} failed (${failure.kind})`, { ...report, status: decision.status });
 	else log.warn(`${job.kind} job ${job.track_id} (${where.source}) → ${decision.status}`, failure.detail ?? failure.kind);
 	await record(decision.status, decision.retry_after);
@@ -298,18 +304,26 @@ async function run_sample_job(job: Job): Promise<boolean> {
 
 async function worker_loop() {
 	while (!stopping) {
+		// Waiting for the analyzer to be healthy is waiting, not work.
+		if (gate_pending) tracker.waiting();
 		await wait_gate();
+		await tracker.gate();
 		if (stopping) break;
+		if (queue.size === 0) tracker.waiting();
 		const job = await queue.next();
 		if (!job) break;
 		await wait_gate();
 		let requeued = false;
 		try {
 			if (stopping) continue;
+			tracker.set_queue(queue.size);
+			tracker.begin(`${job.kind} ${job.track_id}`);
 			requeued = await run_job(job);
+			if (!requeued && !failed_jobs.has(job)) tracker.succeed();
 		} catch (err) {
 			// DB failures while resolving or recording: drop the job; the startup backlog picks it up later.
 			log.error(`job ${job.track_id} failed`, err);
+			tracker.fail(job.track_id, err);
 		} finally {
 			if (!requeued) queue.release(job_key(job));
 		}
@@ -352,6 +366,7 @@ async function start_inner() {
 	await empty_tmp_dir();
 
 	register_listeners();
+	await tracker.started();
 
 	try {
 		await rebuild_stale_vectors();
@@ -381,9 +396,11 @@ async function start_inner() {
 export async function stop(): Promise<void> {
 	if (!started) return;
 	stopping = true;
+	tracker.halt();
 	stop_controller.abort();
 	queue.close();
 	await Promise.allSettled(workers);
+	await tracker.stopped();
 	workers = [];
 	await empty_tmp_dir();
 	started = false;

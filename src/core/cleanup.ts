@@ -7,6 +7,7 @@ import { sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db';
+import { job } from './jobs';
 import { logger } from './log';
 
 const log = logger('cleanup');
@@ -26,6 +27,7 @@ export function cleanup_tasks(): { name: string; table: string; where: SQL }[] {
 		{ name: 'password_resets', table: 'password_resets_table', where: sql`expires_at < now() - interval '1 day'` },
 		// A never-verified account never reached anything outside /auth, so it has nothing to keep.
 		{ name: 'unverified_users', table: 'users_table', where: sql`email_verified_at is null and created_at < now() - make_interval(days => ${config.UNVERIFIED_ACCOUNT_TTL_DAYS})` },
+		{ name: 'job_failures', table: 'job_failures_table', where: sql`created_at < now() - interval '30 days'` },
 		{ name: 'rate_limit_counters', table: 'rate_limit_counters_table', where: sql`window_start < now() - interval '1 day'` },
 		// Downloads recorded for logins that have ended (expired rather than logged out, which already clears them).
 		{
@@ -48,15 +50,22 @@ async function delete_batches(table: string, where: SQL): Promise<number> {
 	}
 }
 
+const tracker = job('cleanup');
+
 export async function run_cleanup(): Promise<Record<string, number>> {
 	const removed: Record<string, number> = {};
 	for (const task of cleanup_tasks()) {
+		if (timer) await tracker.gate();
+		tracker.begin(task.name);
 		try {
 			removed[task.name] = await delete_batches(task.table, task.where);
+			tracker.succeed();
 		} catch (err) {
 			log.warn(`cleanup of ${task.name} failed`, err);
+			tracker.fail(task.name, err);
 		}
 	}
+	tracker.waiting(timer ? new Date(Date.now() + EVERY_MS) : null);
 	if (Object.values(removed).some(n => n > 0)) log.info('cleanup removed rows', removed);
 	return removed;
 }
@@ -65,12 +74,16 @@ let timer: NodeJS.Timeout | undefined;
 
 export async function start(): Promise<void> {
 	if (timer) return;
-	void run_cleanup();
 	timer = setInterval(() => { void run_cleanup(); }, EVERY_MS);
 	timer.unref();
+	await tracker.started();
+	tracker.on_run_now(() => void run_cleanup());
+	void run_cleanup();
 }
 
 export async function stop(): Promise<void> {
 	clearInterval(timer);
 	timer = undefined;
+	tracker.halt();
+	await tracker.stopped();
 }
