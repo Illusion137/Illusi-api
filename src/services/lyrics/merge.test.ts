@@ -182,7 +182,7 @@ describe('merge_lyrics_candidates', () => {
 		expect(res.merged.lines).toHaveLength(2);
 		expect(res.merged.lines[0].background).toEqual({ text: '(echo)', start_ms: 2200, end_ms: 3000 });
 		expect(res.merged.lines[0].segments?.map(s => s.text).join('').trim()).toBe(res.merged.lines[0].text);
-		expect(res.merged.lines[1].background?.text).toBe('(yeah yeah)');
+		expect(res.merged.lines[1].background?.text).toBe('(Yeah yeah)');
 		expect(res.merged.lines[1].segments?.map(s => s.text).join('').trim()).toBe(res.merged.lines[1].text);
 	});
 
@@ -205,6 +205,61 @@ describe('merge_lyrics_candidates', () => {
 			{ text: 'Third line missing', start_ms: 5000, end_ms: 7000 },
 			{ text: 'Fourth line', start_ms: 7000, end_ms: 9000 }
 		]);
+	});
+
+	it('matches spelled-out numbers to digits, keeps lines in time order and one vocable however it is spelled', () => {
+		// Ariana Grande's 34+35: Apple writes the hook in digits, KuGou and LRCLib spell it out
+		const apple = word_synced([
+			[1300, 3500, [['You ', 1300, 2000], ['might ', 2000, 2600], ['think ', 2600, 3000], ['I\'m ', 3000, 3200], ['crazy', 3200, 3500]]],
+			[39100, 40700, [['Fuck ', 39100, 39500], ['me ', 39500, 39800], ['\'til ', 39800, 40100], ['the ', 40100, 40300], ['daylight', 40300, 40700]]],
+			[41300, 43500, [['34+35', 41300, 43500]]],
+			[45700, 47200, [['Can ', 45700, 46000], ['you ', 46000, 46300], ['stay ', 46300, 46600], ['up ', 46600, 46900], ['all ', 46900, 47000], ['night?', 47000, 47200]]],
+			[159000, 161000, [['Means ', 159000, 159500], ['I ', 159500, 159700], ['wanna ', 159700, 160200], ['69 ', 160200, 160600], ['witcha', 160600, 161000]]],
+			[161600, 163000, [['No ', 161600, 162200], ['shit', 162200, 163000]]]
+		]);
+		const kugou = line_synced([
+			[560, 1700, 'Hmm'],
+			[1700, 3600, 'You might think I\'m crazy'],
+			[39200, 41300, 'fakeme \'til the daylight'],
+			[41380, 43600, 'Thirty- four thirty- five'],
+			[43660, 45600, 'Yeah yeah yeah yeah'],
+			[45700, 47200, 'Can you stay up all night'],
+			[159300, 161500, 'Means I wanna sixty-nine with you']
+		]);
+		const lrclib = plain([
+			'Hm',
+			'You might think I\'m crazy',
+			'Fuck me \'til the daylight',
+			'Thirty-four, thirty-five (yeah, yeah, yeah)',
+			'Can you stay up all night? (All night)',
+			'Means I wanna sixty-nine with ya (no shit)'
+		]);
+
+		const res = merge_lyrics_candidates([cand(1, 'BINILYRICS', apple), cand(2, 'KUGOU', kugou), cand(3, 'LRCLIB', lrclib)])!;
+		expect(res.merged.lines.map(l => l.text)).toEqual([
+			'Hmm', 'You might think I\'m crazy', 'Fuck me \'til the daylight', '34+35',
+			'Can you stay up all night?', 'Means I wanna 69 witcha', 'No shit'
+		]);
+		const starts = res.merged.lines.map(l => l.start_ms!);
+		expect(starts).toEqual([...starts].sort((a, b) => a - b));
+		// Inline adlibs become capitalized background vocals (KuGou's own `Yeah yeah yeah yeah` line is that one), unless
+		// the base sings them as its next line
+		expect(res.merged.lines[3].background?.text).toBe('(Yeah, yeah, yeah)');
+		expect(res.merged.lines[4].background?.text).toBe('(All night)');
+		expect(res.merged.lines[5].background).toBeUndefined();
+	});
+
+	it('trusts word-synced words over line and plain copies, and never takes a cut-off or split form of a word', () => {
+		const words = (text: string, start: number) => text.split(' ').map((w, i, all) => [i + 1 < all.length ? `${w} ` : w, start + i * 300, start + (i + 1) * 300] as [string, number, number]);
+		const apple = word_synced([
+			[1000, 4000, words('Five-star bitch, yeah, I taste so delicious', 1000)],
+			[5000, 8000, words('Tell \'em I\'m outside, I been waiting witcha', 5000)]
+		]);
+		const lrc = line_synced([[1000, 4000, 'Five-star b-, yeah, I taste so delicious'], [5000, 8000, 'Tell them I\'m outside, I been waiting with ya']]);
+		const genius = plain(['Five-star b-, yeah, I taste so delicious', 'Tell them I\'m outside, I been waiting with you']);
+
+		const res = merge_lyrics_candidates([cand(1, 'BINILYRICS', apple), cand(2, 'LRCLIB', lrc), cand(3, 'GENIUS', genius)])!;
+		expect(res.merged.lines.map(l => l.text)).toEqual(['Five-star bitch, yeah, I taste so delicious', 'Tell \'em I\'m outside, I been waiting witcha']);
 	});
 
 	it('corrects misspellings via majority consensus and known misspelling / contraction rules', () => {

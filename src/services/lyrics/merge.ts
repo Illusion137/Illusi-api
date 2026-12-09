@@ -19,7 +19,27 @@ const SECTION_HEADER_RE = /^\s*\[(?:intro|verse|pre-?chorus|post-?chorus|chorus|
 const WORD_SPAN_RE = /\[(?:explicit|censored)\]|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|(?:\p{L}[\p{L}\p{N}*#$@•_'’`-]*[\p{L}\p{N}*#$@•_'-]|[\p{L}\p{N}*#$@•_]+)/gu;
 const PURE_MASK_RE = /^(?:[*#$@•_]+|-{3,}|\[(?:explicit|censored)\])$/iu;
 const MASK_CHAR_RE = /[*#$@•]|-{2,}|_{2,}/u;
+/** A word cut off after its first letter to censor it: `b-`. */
+const CUT_OFF_RE = /^\p{L}-$/u;
 const PAREN_ADLIB_RE = /\([^)]+\)/gu;
+const VOCABLE_ADLIB_WORD_RE = /^(?:oh+|ooh+|yeah+|yea+h*|uh+|ay+y*|hey+|la+|na+|mm+|hm+|whoa+|woah+|skrrt+|brr+|ha+|aha+|yuh+)$/iu;
+
+const UNIT_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+const TEEN_WORDS = ['ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+const TENS_WORDS = ['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+const NUMBER_VALUES = new Map<string, number>([
+	...UNIT_WORDS.map((w, i) => [w, i] as const),
+	...TEEN_WORDS.map((w, i) => [w, 10 + i] as const),
+	...TENS_WORDS.map((w, i) => [w, 20 + i * 10] as const)
+]);
+/** `thirty-four`, `Thirty- four`, `sixty nine`, `twelve`: spelled-out numbers up to 99. */
+const NUMBER_WORDS_RE = new RegExp(`\\b(?:(${TENS_WORDS.join('|')})(?:\\s*-\\s*|\\s+)(${UNIT_WORDS.slice(1).join('|')})|(${[...NUMBER_VALUES.keys()].join('|')}))\\b`, 'giu');
+
+/** Spelled-out numbers as digits, so `34+35` and `Thirty-four, thirty-five` compare as the same line. Comparison only. */
+function digits_for_number_words(text: string): string {
+	return text.replace(NUMBER_WORDS_RE, (_, tens: string | undefined, unit: string | undefined, single: string | undefined) =>
+		String(single ? NUMBER_VALUES.get(single.toLowerCase())! : NUMBER_VALUES.get(tens!.toLowerCase())! + NUMBER_VALUES.get(unit!.toLowerCase())!));
+}
 
 /** Common innocent words that should never replace a single-letter-hinted censored word like `f***` or `s***`. */
 const INNOCENT_STOPWORDS = new Set([
@@ -194,7 +214,7 @@ function extract_words(text: string): WordSpan[] {
 }
 
 export function is_censored_token(token: string): boolean {
-	return PURE_MASK_RE.test(token) || MASK_CHAR_RE.test(token);
+	return PURE_MASK_RE.test(token) || MASK_CHAR_RE.test(token) || CUT_OFF_RE.test(token);
 }
 
 /** True when `censored` is a masked form that plausibly corresponds to `candidate`. */
@@ -216,6 +236,10 @@ export function censored_matches(censored: string, candidate: string): boolean {
 	} catch {
 		return false;
 	}
+}
+
+function collapse_repeats(word: string): string {
+	return word.replace(/(\p{L})\1+/gu, '$1');
 }
 
 function levenshtein(a: string, b: string): number {
@@ -242,6 +266,8 @@ function word_similarity(a: WordSpan, b: WordSpan): number {
 	const a_plain = a.norm.replace(/'/gu, '');
 	const b_plain = b.norm.replace(/'/gu, '');
 	if (a_plain === b_plain) return 0.95;
+	// `hmm`/`hm`, `ooh`/`oh`, `yeahh`/`yeah`: one vocable however many letters it is held for
+	if (VOCABLE_ADLIB_WORD_RE.test(a_plain) && VOCABLE_ADLIB_WORD_RE.test(b_plain) && collapse_repeats(a_plain) === collapse_repeats(b_plain)) return 0.95;
 	const max_len = Math.max(a_plain.length, b_plain.length);
 	if (max_len < 3) return 0;
 	const dist = levenshtein(a_plain, b_plain);
@@ -254,7 +280,7 @@ function song_tokens(parsed: ParsedLyrics): string[] {
 	const out: string[] = [];
 	for (const line of parsed.lines) {
 		if (SECTION_HEADER_RE.test(line.text)) continue;
-		for (const w of extract_words(line.text)) {
+		for (const w of extract_words(digits_for_number_words(line.text))) {
 			if (w.censored && PURE_MASK_RE.test(w.text)) continue;
 			const clean = w.censored ? w.norm.replace(/[*#$@•_-]/gu, '') : w.norm;
 			if (clean) out.push(clean);
@@ -334,7 +360,9 @@ function word_list_similarity(a: readonly WordSpan[], b: readonly WordSpan[]): n
 	return (2 * dp[m][n]) / (m + n);
 }
 
-function line_similarity(a_text: string, b_text: string): number {
+function line_similarity(a_raw: string, b_raw: string): number {
+	const a_text = digits_for_number_words(a_raw);
+	const b_text = digits_for_number_words(b_raw);
 	const wa = extract_words(a_text);
 	const wb = extract_words(b_text);
 	const full = word_list_similarity(wa, wb);
@@ -572,11 +600,12 @@ function choose_best_word(base_word: WordSpan, votes: readonly WordVote[]): stri
 			if (other_norm === norm) continue;
 			const other_plain = other_norm.replace(/'/gu, '');
 			if (COMMON_MISSPELLINGS[other_plain] === norm) score += 2.5;
-			// Prefer standard contraction over missing-apostrophe form (`don't` > `dont`, `I'm` > `im`) on ties/near-ties
-			if (MISSING_APOSTROPHE_CONTRACTIONS[other_plain]?.toLowerCase() === norm) score += 0.5;
+			// Prefer standard contraction over missing-apostrophe form (`don't` > `dont`, `I'm` > `im`), even from a less trusted source
+			if (MISSING_APOSTROPHE_CONTRACTIONS[other_plain]?.toLowerCase() === norm) score += 1;
 		}
-		if (MISSING_APOSTROPHE_CONTRACTIONS[plain] && groups.has(MISSING_APOSTROPHE_CONTRACTIONS[plain].toLowerCase())) {
-			score -= 0.5;
+		const contraction = MISSING_APOSTROPHE_CONTRACTIONS[plain]?.toLowerCase();
+		if (contraction && contraction !== norm && groups.has(contraction)) {
+			score -= 1;
 		}
 
 		// On exact tie, prefer base (unless base was censored/eliminated)
@@ -589,6 +618,8 @@ function choose_best_word(base_word: WordSpan, votes: readonly WordVote[]): stri
 
 	const winner = groups.get(best_norm)!;
 	if (winner.has_base && !base_word.censored) return base_word.text;
+	// `69` and `sixty-nine`: the same number written another way, not a misspelling to correct
+	if (!base_word.censored && /\p{N}/u.test(base_word.text)) return base_word.text;
 
 	// Pick best surface variant for the winning normalized form
 	let best_surface = '';
@@ -731,6 +762,11 @@ function find_inline_adlibs(base_line: LyricsLine, other_text: string): { positi
 	return out;
 }
 
+/** An inline adlib turned background vocal starts with a capital, as TTML ones do: `(daylight)` → `(Daylight)`. */
+function capitalize_adlib(text: string): string {
+	return text.replace(/^(\(?\s*)(\p{Ll})/u, (_, lead: string, first: string) => lead + first.toUpperCase());
+}
+
 function merge_background(base_bg: LyricsLine['background'], aligned: readonly AlignedSourceLine[]): LyricsLine['background'] {
 	const bg_sources = aligned.filter(a => a.line.background != null);
 	if (!base_bg && bg_sources.length === 0) return undefined;
@@ -774,6 +810,12 @@ function merge_background(base_bg: LyricsLine['background'], aligned: readonly A
 	};
 }
 
+/** The base word reads as the source's word and the one after it run together better than as the word alone. */
+function is_split_word(base: WordSpan, word: WordSpan, next: WordSpan): boolean {
+	const joined = extract_words(`${word.text}${next.text}`)[0];
+	return joined !== undefined && word_similarity(base, joined) > word_similarity(base, word);
+}
+
 function merge_line_words(base_line: LyricsLine, base_weight: number, aligned: readonly AlignedSourceLine[]): LyricsLine {
 	const base_words = extract_words(base_line.text);
 	if (base_words.length === 0 || aligned.length === 0) return base_line;
@@ -784,9 +826,14 @@ function merge_line_words(base_line: LyricsLine, base_weight: number, aligned: r
 		const src_text = src.line.text;
 		const src_words = extract_words(src_text);
 		const mapping = align_words(base_words, src_words);
+		const mapped = new Set(mapping);
 		for (let i = 0; i < base_words.length; i++) {
 			const j = mapping[i];
-			if (j >= 0) vote_lists[i].push({ text: src_words[j].text, weight: src.weight, is_base: false });
+			if (j < 0) continue;
+			// `witcha` against `with ya`: the source wrote the base word as two, so its first half is no vote against it
+			const next = src_words[j + 1];
+			if (next && !mapped.has(j + 1) && is_split_word(base_words[i], src_words[j], next)) continue;
+			vote_lists[i].push({ text: src_words[j].text, weight: src.weight, is_base: false });
 		}
 	}
 
@@ -823,7 +870,7 @@ function merge_matched_line(base_line: LyricsLine, base_weight: number, aligned:
 				merged = {
 					...merged,
 					background: {
-						text: adlib.text,
+						text: capitalize_adlib(adlib.text),
 						start_ms: merged.end_ms ?? merged.start_ms,
 						end_ms: merged.end_ms
 					}
@@ -864,10 +911,10 @@ function shift_line_timing(line: LyricsLine, offset_ms: number): LyricsLine {
 /** True when `candidate_text` is already covered as a split/background part of an adjacent base line. */
 function is_covered_by_neighbor(candidate_text: string, neighbor: LyricsLine | undefined): boolean {
 	if (!neighbor) return false;
-	const cand_words = extract_words(candidate_text);
+	const cand_words = extract_words(digits_for_number_words(candidate_text));
 	if (cand_words.length === 0) return true;
 	const check_against = (target: string) => {
-		const target_words = extract_words(target);
+		const target_words = extract_words(digits_for_number_words(target));
 		if (target_words.length === 0) return false;
 		// Check ordered subsequence / high containment inside neighbor
 		let ti = 0;
@@ -883,8 +930,6 @@ function is_covered_by_neighbor(candidate_text: string, neighbor: LyricsLine | u
 	};
 	return check_against(neighbor.text) || (neighbor.background ? check_against(neighbor.background.text) : false);
 }
-
-const VOCABLE_ADLIB_WORD_RE = /^(?:oh+|ooh+|yeah+|yea+h*|uh+|ay+y*|hey+|la+|na+|mm+|hm+|whoa+|woah+|skrrt+|brr+|ha+|aha+|yuh+)$/iu;
 
 function is_adlib_gap_line(text: string): boolean {
 	const stripped = strip_parens(text);
@@ -927,11 +972,13 @@ function merge_gap_entries(
 		if (is_adlib_gap_line(group[0].line.text)) continue;
 		for (const entry of group) non_adlib_src_counts.set(entry.src_idx, (non_adlib_src_counts.get(entry.src_idx) ?? 0) + 1);
 	}
+	// A timed line after the base's last one is an outro the other sources stop short of, not one they leave out
 	const is_majority_or_valid_gap = (g: readonly GapEntry[]) =>
 		g.length >= 2
 		|| g.some(e => e.service === 'USER')
 		|| is_adlib_gap_line(g[0].line.text)
-		|| (non_adlib_src_counts.get(g[0].src_idx) ?? 0) >= 2;
+		|| (non_adlib_src_counts.get(g[0].src_idx) ?? 0) >= 2
+		|| (next_line === undefined && synced_base && g.some(e => e.line.start_ms != null));
 	const groups = total_sources >= 3 ? raw_groups.filter(is_majority_or_valid_gap) : raw_groups;
 	if (groups.length === 0) return [];
 
@@ -953,14 +1000,17 @@ function merge_gap_entries(
 	}
 
 	// Ensure all inserted lines have monotonic timestamps fitting between prev_line and next_line
-	const prev_end = prev_line ? (prev_line.end_ms ?? prev_line.start_ms) : null;
 	const next_start = next_line?.start_ms ?? null;
+	// Overlapping base lines (layered vocals) end after the next one starts: the next start is the floor then
+	const prev_end_raw = prev_line ? (prev_line.end_ms ?? prev_line.start_ms) : null;
+	const prev_end = prev_end_raw != null && next_start != null ? Math.min(prev_end_raw, next_start) : prev_end_raw;
 	const n = merged_lines.length;
 	const slot_start = prev_end ?? Math.max(0, (next_start ?? 0) - n * 2000);
 	const slot_end = next_start ?? (slot_start + n * 2000);
 	const span = Math.max(0, slot_end - slot_start);
 	const step = n > 0 ? Math.floor(span / n) : 0;
 
+	// Sources disagree on where their extra lines fall, so the clamped lines are put back in time order
 	return merged_lines.map((line, i) => {
 		if (line.start_ms != null) {
 			const clamped_start = Math.max(prev_end ?? 0, next_start != null ? Math.min(line.start_ms, next_start) : line.start_ms);
@@ -970,7 +1020,7 @@ function merge_gap_entries(
 		const start_ms = slot_start + i * step;
 		const end_ms = i + 1 === n && next_start == null ? null : slot_start + (i + 1) * step;
 		return { ...line, start_ms, end_ms };
-	});
+	}).sort((a, b) => a.start_ms - b.start_ms);
 }
 
 function merge_songwriters(sources: readonly ParsedLyrics[]): string[] | undefined {
@@ -987,7 +1037,12 @@ function merge_songwriters(sources: readonly ParsedLyrics[]): string[] | undefin
 	return out.length > 0 ? out : undefined;
 }
 
-const service_weight = (service: LyricsService | undefined): number => (service === 'USER' ? 1.5 : 1);
+/**
+ * How much a source's words count: word-synced lyrics (Apple's TTML, mostly) are transcribed with more care, so one
+ * counts as two line-synced or plain copies; a user's own edit outweighs any of them.
+ */
+const service_weight = (service: LyricsService | undefined, sync_type: SyncType): number =>
+	service === 'USER' ? 3 : SYNC_RANK[sync_type] >= SYNC_RANK.WORD ? 2 : 1;
 
 function merge_with_base(
 	base: { parsed: ParsedLyrics; service?: LyricsService },
@@ -1006,7 +1061,7 @@ function merge_with_base(
 
 	for (let src_idx = 0; src_idx < others.length; src_idx++) {
 		const src = others[src_idx];
-		const weight = src.weight ?? service_weight(src.service);
+		const weight = src.weight ?? service_weight(src.service, src.parsed.sync_type);
 		const alignment = align_lines(base_lines, src.parsed.lines);
 		const matched_other = new Set<number>();
 
@@ -1034,11 +1089,18 @@ function merge_with_base(
 		}
 	}
 
-	const base_weight = service_weight(base.service);
+	const base_weight = service_weight(base.service, base.parsed.sync_type);
 	const merged_lines: LyricsLine[] = [];
 	for (let i = 0; i < base_lines.length; i++) {
 		merged_lines.push(...merge_gap_entries(gaps[i], i > 0 ? merged_lines.at(-1) : undefined, base_lines[i], synced_base, total_sources));
-		merged_lines.push(merge_matched_line(base_lines[i], base_weight, aligned_per_line[i]));
+		let line = merge_matched_line(base_lines[i], base_weight, aligned_per_line[i]);
+		// A source's inline `(no shit)` that the base sings as its own next line is not a background vocal too
+		const next = base_lines.at(i + 1);
+		if (line.background && !base_lines[i].background && next && line_similarity(line.background.text.replace(/[()]/gu, ''), next.text) >= 0.8) {
+			const { background: _, ...rest } = line;
+			line = rest;
+		}
+		merged_lines.push(line);
 	}
 	merged_lines.push(...merge_gap_entries(gaps[base_lines.length], merged_lines.at(-1), undefined, synced_base, total_sources));
 
@@ -1093,7 +1155,11 @@ function pick_consensus_base<T extends MergeCandidate>(ranked: readonly T[]): T 
 				if (strong_group.length >= 2) {
 					const mean_sim = strong_group.reduce((s, o) => s + lyrics_similarity(candidate.parsed, o.parsed), 0) / strong_group.length;
 					const non_subset = candidate.parsed.lines.length >= strong_group[0].parsed.lines.length * 0.5;
-					if (agreeing_with_candidate === 0 || (non_subset && mean_sim < 0.35)) {
+					// Low text similarity alone is a censored or misspelled copy (`f***`, `untill`) when every other source
+					// still takes it for the same song and it is no longer than theirs; a wrong song is one some of them
+					// don't, and a longer one carries text they lack (KuGou's interleaved translations)
+					const censored_copy = agreeing_with_candidate === others.length && candidate.parsed.lines.length <= strong_group[0].parsed.lines.length;
+					if (agreeing_with_candidate === 0 || (non_subset && mean_sim < 0.35 && !censored_copy)) {
 						continue;
 					}
 				}
