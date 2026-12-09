@@ -1,7 +1,7 @@
 import { cookies } from 'next/headers';
 import type { NextRequest } from 'next/server';
 import { env } from '@/lib/server/env';
-import { SESSION_COOKIE, unseal_session } from '@/lib/server/session';
+import { SESSION_COOKIE, same_origin, unseal_session } from '@/lib/server/session';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,7 +14,7 @@ const SEGMENT_RE = /^[\w.:-]+$/u;
 async function relay(request: NextRequest, { params }: RouteContext<'/api/admin/[...path]'>) {
 	const session = await unseal_session((await cookies()).get(SESSION_COOKIE)?.value);
 	if (!session) return Response.json({ error: 'signed out' }, { status: 401 });
-	if (request.method !== 'GET' && request.headers.get('origin') !== request.nextUrl.origin) {
+	if (request.method !== 'GET' && !same_origin(request)) {
 		return Response.json({ error: 'cross-origin request refused' }, { status: 403 });
 	}
 	const { path } = await params;

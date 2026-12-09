@@ -62,3 +62,21 @@ export function jwt_role(token: string): string | null {
 		return null;
 	}
 }
+
+/**
+ * Whether a write comes from the dashboard's own pages. Behind `tailscale serve` the request reaches Next as plain
+ * http on another host, so `nextUrl.origin` never equals the browser's Origin; trust the browser's Sec-Fetch-Site,
+ * else compare the Origin's host with the Host the browser sent.
+ */
+export function same_origin(request: Request): boolean {
+	const site = request.headers.get('sec-fetch-site');
+	if (site) return site === 'same-origin';
+	const origin = request.headers.get('origin');
+	const host = request.headers.get('x-forwarded-host') ?? request.headers.get('host');
+	if (!origin || !host) return false;
+	try {
+		return new URL(origin).host === host;
+	} catch {
+		return false;
+	}
+}

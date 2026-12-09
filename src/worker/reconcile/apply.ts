@@ -15,6 +15,7 @@ import { add_review_item } from '../../core/review';
 import type { ProposedValue } from '../../core/review';
 import { SERVICE_ID_COLUMNS, UNIQUE_SERVICE_ID_COLUMNS } from '../../core/service_ids';
 import type { ServiceIdColumn } from '../../core/service_ids';
+import { drop_same_name_credits } from '../../services/entities/credits';
 import { artist_ids_differ } from '../../services/entities/matching';
 import { attach_itunes_album } from '../../services/itunes/album_link';
 import { merge_entity_row, plan_ref_merge, REF_TABLES } from './composite';
@@ -238,7 +239,7 @@ export async function apply_merge(tx: Tx, step: MergeStep, ctx: ApplyContext): P
 /**
  * Two copies of a song merged carry both copies' credits, so one artist can be credited twice under two spellings
  * (`KASHDAMI` and `KA$HDAMI`). Artists credited on one track whose names are the same are the same artist, unless their
- * ids on a service say otherwise: merged into the one with more ids, then more credits.
+ * ids on a service say otherwise: merged into the one with more ids, then more credits. Those left apart keep one credit.
  */
 async function merge_same_name_credits(tx: Tx, track_id: string, ctx: ApplyContext) {
 	const credited = await tx.execute<{ id: string; name: string; credits: number } & IdRow>(sql`
@@ -259,6 +260,7 @@ async function merge_same_name_credits(tx: Tx, track_id: string, ctx: ApplyConte
 			await apply_merge(tx, { type: 'merge', kind: 'artist', survivor: survivor.id, loser: loser.id, auto: true, reasons: ['same_artist_on_track'] }, ctx);
 		}
 	}
+	await drop_same_name_credits(tx, [track_id]);
 }
 
 /** Still-attached planned values: a column changed since planning is left alone. */

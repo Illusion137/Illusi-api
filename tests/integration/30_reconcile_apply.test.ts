@@ -657,6 +657,22 @@ describe('reconcile run', () => {
 		expect(await query(`select new_id from illusi_id_redirects_table where old_id = $1`, [plain])).toEqual([{ new_id: styled }]);
 	});
 
+	it('keeps one credit for same-name artists it cannot merge', async () => {
+		const tag = unique('x').slice(-6).replace(/[^a-z0-9]/giu, 'q');
+		const main = await artist({ spotify_id: unique('sp'), soundcloud_permalink: unique('main'), applemusic_id: unique('am').slice(-12) }, `iso${tag}`);
+		const alt = await artist({ soundcloud_permalink: unique('alt') }, `iso${tag}`);
+		const a = await track({ spotify_id: unique('sp') }, { title: `Rehab${tag}`, duration_ms: 75_000 });
+		const b = await track({ youtube_id: yt_id() }, { title: `Rehab${tag}`, duration_ms: 75_500 });
+		await query(`insert into tracks_artists_table (artist_id, track_id, created_at) values ($1, $3, now() + interval '1 second'), ($2, $4, now())`, [main, alt, a, b]);
+
+		const plan = resolve_group({ nodes: await load_nodes(db, [a, b]), conflicts: [] }, thresholds);
+		await apply_group(plan, empty_report(), { review: false });
+		const [survivor] = await query(`select id from tracks_table where id in ($1, $2)`, [a, b]);
+		// Their SoundCloud accounts differ, so both artists stay; the track credits the one with more ids, once.
+		expect(await query(`select artist_id from tracks_artists_table where track_id = $1`, [survivor.id])).toEqual([{ artist_id: main }]);
+		expect(await query(`select id from artists_table where id = $1`, [alt])).toEqual([{ id: alt }]);
+	});
+
 	async function pass(mode: 'full' | 'incremental', dry_run: boolean): Promise<RunReport> {
 		for (let i = 0; i < 40; i++) {
 			const report = await run_pass({ mode, dry_run, thresholds });

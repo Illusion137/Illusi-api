@@ -17,6 +17,7 @@ import { upsert_thumbnails } from '../../core/thumbnails';
 import { truncate_to_columns } from '../../core/truncate';
 import { normalize_service_ids, UNIQUE_SERVICE_ID_COLUMNS } from '../../core/service_ids';
 import type { ServiceIdColumn, ServiceIds } from '../../core/service_ids';
+import { drop_same_name_credits } from './credits';
 import { explicit_rule, resolve_shared_fields, strip_artist_prefix } from './fields';
 import { settle_artist_name, settle_title } from './settle';
 import type { FieldConflict, FieldSpec } from './fields';
@@ -459,6 +460,8 @@ class Engine {
 			credited.push(...written.map(w => w.track_id));
 			return written.map(w => ({ key: `${w.track_id}:${w.artist_id}`, inserted: true }));
 		}, '*');
+		// A source crediting another account of an artist already on the track (same name, other ids) adds no second credit
+		await drop_same_name_credits(this.tx, credited);
 		// A track stored before that got another artist is matched on iTunes again
 		const created = new Set(this.result.created.map(c => c.illusi_id));
 		const recredited = new PendingEvents();

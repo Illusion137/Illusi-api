@@ -3,7 +3,7 @@ import type { NextRequest } from 'next/server';
 import { AgentError, agent } from '@/lib/server/agent';
 import type { AgentRun } from '@/lib/server/agent';
 import { env } from '@/lib/server/env';
-import { SESSION_COOKIE, jwt_sub, unseal_session } from '@/lib/server/session';
+import { SESSION_COOKIE, jwt_sub, same_origin, unseal_session } from '@/lib/server/session';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,7 +26,7 @@ async function audit(token: string, body: { op: string; args: unknown; run_id: s
 export async function POST(request: NextRequest) {
 	const session = await unseal_session((await cookies()).get(SESSION_COOKIE)?.value);
 	if (!session) return Response.json({ error: 'signed out' }, { status: 401 });
-	if (request.headers.get('origin') !== request.nextUrl.origin) return Response.json({ error: 'cross-origin request refused' }, { status: 403 });
+	if (!same_origin(request)) return Response.json({ error: 'cross-origin request refused' }, { status: 403 });
 	const admin = jwt_sub(session.access_token);
 	if (!admin) return Response.json({ error: 'signed out' }, { status: 401 });
 	let body: { op?: unknown; args?: unknown };
