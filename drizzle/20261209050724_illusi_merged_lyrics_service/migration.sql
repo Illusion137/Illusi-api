@@ -1,0 +1,1 @@
+ALTER TYPE "lyrics_services" ADD VALUE 'ILLUSI';

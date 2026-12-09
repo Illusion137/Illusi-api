@@ -167,6 +167,72 @@ describe('lyrics lookups', () => {
 		expect((await get_best_lyrics([t.id])).get(t.id)).toMatchObject({ service: 'QQMUSIC', sync_type: 'LINE' });
 	});
 
+	it('merges lyrics across services and continues filling them in as new lyrics arrive', async () => {
+		const user = await create_user('merge-fill');
+		const artist = unique('Merge Artist');
+		const t = await lyrics_track(user, unique('Merge Song'), artist);
+		// 1. Word-synced QQMUSIC arrives first: censored (`f***`) and misspelled (`untill`), missing adlib line
+		await add_lyrics(t.id, 'QQMUSIC', 'ELRC', 'WORD', [
+			'[00:01.00]<00:01.00>What <00:01.40>the <00:01.80>f*** <00:02.30>is <00:02.60>going <00:03.00>on<00:03.50>',
+			'[00:08.00]<00:08.00>I <00:08.30>wait <00:08.70>untill <00:09.20>dawn<00:09.80>'
+		].join('\n'));
+		const initial = await api('GET', `/tracks/${t.id}/lyrics`, { token: user.access_token });
+		expect(initial.status).toBe(200);
+		expect(initial.body).toMatchObject({ service: 'QQMUSIC', sync_type: 'WORD' });
+		expect(initial.body.lyrics.lines.map((l: { text: string }) => l.text)).toEqual([
+			'What the f*** is going on',
+			'I wait untill dawn'
+		]);
+
+		// 2. Genius ingest arrives with uncensored word, correct spelling (`until`), and an adlib line
+		const { state } = genius_state(t.graph.tracks[0].title, artist, {
+			page: {
+				lyricsData: {
+					body: {
+						tag: 'root',
+						children: [{
+							tag: 'p',
+							children: [
+								'[Verse 1]', { tag: 'br' },
+								'What the fuck is going on', { tag: 'br' },
+								'(Yeah, yeah)', { tag: 'br' },
+								'I wait until dawn'
+							]
+						}]
+					}
+				}
+			}
+		});
+		const ingested = await api('POST', '/ingest/genius', {
+			token: user.access_token,
+			body: { token: await action_token(user, 'CHECK_GENIUS', t.id), track_id: t.id, preloaded_state: state }
+		});
+		expect(ingested.status).toBe(200);
+		expect(ingested.body.sync_type).toBe('WORD');
+		expect(ingested.body.lyrics.lines.map((l: { text: string }) => l.text)).toEqual([
+			'What the fuck is going on',
+			'(Yeah, yeah)',
+			'I wait until dawn'
+		]);
+		expect(ingested.body.lyrics.lines[0].segments[2]).toEqual({ text: 'fuck ', start_ms: 1800, end_ms: 2300 });
+
+		// 3. LRCLib arrives later with a timed adlib and an outro line
+		await add_lyrics(t.id, 'LRCLIB', 'LRC', 'LINE', [
+			'[00:01.00]What the fuck is going on',
+			'[00:04.50](Yeah, yeah)',
+			'[00:08.00]I wait until dawn',
+			'[00:11.00]Hold on through the night'
+		].join('\n'));
+		const updated = await api('GET', `/tracks/${t.id}/lyrics`, { token: user.access_token });
+		expect(updated.status).toBe(200);
+		expect(updated.body.lyrics.lines).toMatchObject([
+			{ text: 'What the fuck is going on', start_ms: 1000, end_ms: 3500 },
+			{ text: '(Yeah, yeah)', start_ms: 4500, end_ms: 8000 },
+			{ text: 'I wait until dawn', start_ms: 8000, end_ms: 9800 },
+			{ text: 'Hold on through the night', start_ms: 11000 }
+		]);
+	});
+
 	it('asks for client services only where every server service has a current NOT_FOUND', async () => {
 		const user = await create_user('actions');
 		const u = auth_user(user);

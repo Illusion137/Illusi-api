@@ -6,8 +6,9 @@ import type { Executor, Tx } from '../../db';
 import { albums_table, artists_table, genius_songs_table, service_ids_table, track_lyrics_lookups_table, track_lyrics_table, tracks_artists_table, tracks_table } from '../../db/schema';
 import { logger } from '../../core/log';
 import { add_review_item } from '../../core/review';
+import { merge_lyrics_candidates } from './merge';
+import type { MergeCandidate } from './merge';
 import { PARSER_VERSION, try_parse_lyrics } from './parse';
-import { pick_consensus, rank_lyrics } from './rank';
 import { compute_retry_after, next_attempts } from './schedule';
 import type { LookupLike, LookupStatus, LyricsService, LyricsVersion, ParsedLyrics, SyncType } from './types';
 
@@ -193,75 +194,71 @@ function record_parse_failure(row: { id: number; track_id: string; service: Lyri
 }
 
 /**
- * Best parsed row per track: rank on metadata, then walk each track's order a sync level at a time. Of the rows
- * at the first level with any row that parses, the one whose text most agrees with the others wins
- * (`pick_consensus`). Raw content is only loaded for the levels actually tried.
+ * Best merged lyrics per track: loads and parses every valid row across all services and sync levels,
+ * picks the consensus base, rejects wrong-song outliers, and merges all agreeing versions (filling in
+ * missing lines & adlibs, preferring uncensored words, and correcting misspellings).
  */
 export async function resolve_best_rows(ex: Executor, track_ids: readonly string[]): Promise<Map<string, BestRow>> {
-	const queues = new Map<string, { id: number; service: LyricsService; sync_type: SyncType; created_at: Date }[]>();
+	const metas: {
+		id: number;
+		track_id: string;
+		service: LyricsService;
+		sync_type: SyncType;
+		format: typeof track_lyrics_table.$inferSelect.format;
+		created_at: Date;
+		parsed_cache: unknown;
+		parser_version: number | null;
+	}[] = [];
 	for (const part of chunks([...new Set(track_ids)])) {
-		const metas = await ex.select({
+		const rows = await ex.select({
 			id: track_lyrics_table.id,
 			track_id: track_lyrics_table.track_id,
 			service: track_lyrics_table.service,
 			sync_type: track_lyrics_table.sync_type,
-			created_at: track_lyrics_table.created_at
+			format: track_lyrics_table.format,
+			created_at: track_lyrics_table.created_at,
+			parsed_cache: track_lyrics_table.parsed_cache,
+			parser_version: track_lyrics_table.parser_version
 		}).from(track_lyrics_table).where(inArray(track_lyrics_table.track_id, part));
-		const grouped = new Map<string, typeof metas>();
-		for (const m of metas) grouped.set(m.track_id, [...(grouped.get(m.track_id) ?? []), m]);
-		for (const [track_id, rows] of grouped) queues.set(track_id, rank_lyrics(rows));
+		metas.push(...rows);
+	}
+
+	const uncached_ids = metas.filter(m => m.parser_version !== PARSER_VERSION).map(m => m.id);
+	const raw_by_id = new Map<number, string>();
+	for (const part of chunks(uncached_ids)) {
+		const raws = await ex.select({ id: track_lyrics_table.id, raw_content: track_lyrics_table.raw_content })
+			.from(track_lyrics_table).where(inArray(track_lyrics_table.id, part));
+		for (const r of raws) raw_by_id.set(r.id, r.raw_content);
+	}
+
+	const candidates_by_track = new Map<string, MergeCandidate[]>();
+	for (const row of metas) {
+		let parsed: ParsedLyrics | null = null;
+		if (row.parser_version === PARSER_VERSION) {
+			parsed = row.parsed_cache as ParsedLyrics | null;
+		} else {
+			const raw = raw_by_id.get(row.id);
+			if (raw !== undefined) {
+				const result = try_parse_lyrics(row.format, row.sync_type, raw);
+				if (result.ok) {
+					parsed = result.parsed;
+					save_parse_result(row.id, parsed);
+				} else {
+					record_parse_failure(row, result.error);
+				}
+			}
+		}
+		if (parsed) {
+			let list = candidates_by_track.get(row.track_id);
+			if (!list) candidates_by_track.set(row.track_id, list = []);
+			list.push({ id: row.id, service: row.service, sync_type: row.sync_type, created_at: row.created_at, parsed });
+		}
 	}
 
 	const best = new Map<string, BestRow>();
-	while (queues.size > 0) {
-		// Row id → its track and place in the rank order, for every row at the head's sync level.
-		const next = new Map<number, { track_id: string; order: number }>();
-		for (const [track_id, queue] of queues) {
-			if (queue.length === 0) {
-				queues.delete(track_id);
-				continue;
-			}
-			let n = 1;
-			while (n < queue.length && queue[n].sync_type === queue[0].sync_type) n++;
-			queue.splice(0, n).forEach((c, order) => next.set(c.id, { track_id, order }));
-		}
-		if (next.size === 0) break;
-		const parsed_rows = new Map<string, (BestRow & { order: number })[]>();
-		for (const part of chunks([...next.keys()])) {
-			const rows = await ex.select({
-				id: track_lyrics_table.id,
-				track_id: track_lyrics_table.track_id,
-				service: track_lyrics_table.service,
-				sync_type: track_lyrics_table.sync_type,
-				format: track_lyrics_table.format,
-				raw_content: track_lyrics_table.raw_content,
-				parsed_cache: track_lyrics_table.parsed_cache,
-				parser_version: track_lyrics_table.parser_version
-			}).from(track_lyrics_table).where(inArray(track_lyrics_table.id, part));
-			for (const row of rows) {
-				let parsed: ParsedLyrics | null = null;
-				if (row.parser_version === PARSER_VERSION) {
-					parsed = row.parsed_cache as ParsedLyrics | null;
-				} else {
-					const result = try_parse_lyrics(row.format, row.sync_type, row.raw_content);
-					if (result.ok) {
-						parsed = result.parsed;
-						save_parse_result(row.id, parsed);
-					} else {
-						record_parse_failure(row, result.error);
-					}
-				}
-				if (parsed) {
-					const tried = { id: row.id, service: row.service, sync_type: row.sync_type, parsed, order: next.get(row.id)!.order };
-					parsed_rows.set(row.track_id, [...(parsed_rows.get(row.track_id) ?? []), tried]);
-				}
-			}
-		}
-		for (const [track_id, rows] of parsed_rows) {
-			const { order: _, ...chosen } = pick_consensus(rows.sort((a, b) => a.order - b.order))!;
-			best.set(track_id, chosen);
-			queues.delete(track_id);
-		}
+	for (const [track_id, candidates] of candidates_by_track) {
+		const res = merge_lyrics_candidates(candidates);
+		if (res) best.set(track_id, { id: res.base.id, service: res.base.service, sync_type: res.merged.sync_type, parsed: res.merged });
 	}
 	return best;
 }

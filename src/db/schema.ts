@@ -5,7 +5,7 @@ import { bigint, boolean, bytea, check, date, doublePrecision, index, integer, j
 const ITUNES_EXPLICITNESS = ['explicit', 'cleaned', 'notExplicit'] as const;
 export const itunes_explicitness = pgEnum('itunes_explicitness', ITUNES_EXPLICITNESS);
 
-const LYRICS_SERVICES = ['BINILYRICS', 'LRCLIB', 'YOUTUBE_MUSIC', 'GENIUS', 'UNISON', 'QQMUSIC', 'KUGOU', 'LRCRED', 'USER'] as const;
+const LYRICS_SERVICES = ['BINILYRICS', 'LRCLIB', 'YOUTUBE_MUSIC', 'GENIUS', 'UNISON', 'QQMUSIC', 'KUGOU', 'LRCRED', 'USER', 'ILLUSI'] as const;
 export const lyrics_services = pgEnum('lyrics_services', LYRICS_SERVICES);
 
 const ALBUM_TYPES = ['SINGLE', 'ALBUM', 'EP'] as const;

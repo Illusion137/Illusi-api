@@ -19,6 +19,8 @@ import type { ClientService, ParsedLyrics } from './types';
 import { ingest_youtube_music } from './youtube_music';
 import { upsert_user_lyrics } from './user_lyrics';
 
+export { merge_lyrics, merge_lyrics_candidates } from './merge';
+export type { MergeCandidate, MergeOptions } from './merge';
 export { rank_lyrics, set_lyrics_ranker } from './rank';
 export type { LyricsRanker } from './rank';
 export type { LyricsLine, LyricsSegment, ParsedLyrics } from './types';

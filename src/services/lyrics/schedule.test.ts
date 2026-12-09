@@ -92,9 +92,10 @@ describe('rank_lyrics', () => {
 	afterEach(() => { set_lyrics_ranker(default_ranker); });
 	const row = (id: number, sync_type: 'NONE' | 'LINE' | 'WORD' | 'SYLLABLE', day: number) => ({ id, service: 'LRCLIB' as const, sync_type, created_at: new Date(Date.UTC(2026, 0, day)) });
 
-	it('orders by sync richness, then newest', () => {
-		const ranked = rank_lyrics([row(1, 'NONE', 9), row(2, 'LINE', 1), row(3, 'WORD', 1), row(4, 'SYLLABLE', 1), row(5, 'LINE', 5)]);
-		expect(ranked.map(r => r.id)).toEqual([4, 3, 5, 2, 1]);
+	it('orders ILLUSI first, then by sync richness, then newest', () => {
+		const illusi_plain = { id: 99, service: 'ILLUSI' as const, sync_type: 'NONE' as const, created_at: new Date(Date.UTC(2025, 0, 1)) };
+		const ranked = rank_lyrics([row(1, 'NONE', 9), row(2, 'LINE', 1), row(3, 'WORD', 1), row(4, 'SYLLABLE', 1), row(5, 'LINE', 5), illusi_plain]);
+		expect(ranked.map(r => r.id)).toEqual([99, 4, 3, 5, 2, 1]);
 	});
 
 	it('is pluggable', () => {

@@ -13,9 +13,10 @@ export type LyricsRanker = <T extends RankCandidate>(candidates: readonly T[]) =
 
 const SYNC_RANK: Record<SyncType, number> = { SYLLABLE: 3, WORD: 2, LINE: 1, NONE: 0 };
 
-/** Placeholder metric: richer sync first (`SYLLABLE` > `WORD` > `LINE` > `NONE`), then newest, then highest id. */
+/** Merged `'ILLUSI'` lyrics always win first; then richer sync (`SYLLABLE` > `WORD` > `LINE` > `NONE`), then newest, then highest id. */
 export const default_ranker: LyricsRanker = candidates => [...candidates].sort((a, b) =>
-	SYNC_RANK[b.sync_type] - SYNC_RANK[a.sync_type]
+	(a.service === 'ILLUSI' ? 0 : 1) - (b.service === 'ILLUSI' ? 0 : 1)
+	|| SYNC_RANK[b.sync_type] - SYNC_RANK[a.sync_type]
 	|| b.created_at.getTime() - a.created_at.getTime()
 	|| b.id - a.id);
 
