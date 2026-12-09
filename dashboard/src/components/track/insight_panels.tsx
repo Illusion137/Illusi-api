@@ -5,6 +5,8 @@ import type { AnimatedArtwork, Thumbnail } from '@/lib/types';
 import { LyricsWorkbench } from './lyrics_workbench';
 import type { LyricsLookup, LyricsVersion } from './lyrics_workbench';
 import { PlayButton } from './playback';
+import { bar_starts } from './rough_lyrics';
+import { RoughLyrics } from './rough_lyrics_view';
 import { Timeline } from './timeline';
 import type { TimelineData } from './timeline';
 
@@ -23,7 +25,7 @@ export interface TrackInsight {
 		rhythm_bpm: number | null; rhythm_confidence: number | null; grid_beats: number[] | null;
 		models: Record<string, string | null>;
 	}) | null;
-	alignment: { status: string; attempts: number; attempted_at: string; model: string | null; words: string[] | null; repeats: number[] | null } | null;
+	alignment: { status: string; attempts: number; attempted_at: string; model: string | null; words: string[] | null; word_times: number[] | null; repeats: number[] | null } | null;
 	lyrics: LyricsVersion[];
 	lyrics_lookups: LyricsLookup[];
 	sample_lookups: { source: string; status: string; attempts: number; attempted_at: string; source_ref: string | null }[];
@@ -101,6 +103,25 @@ export function LyricsPanel({ insight: d }: { insight: TrackInsight }) {
 	return (
 		<Panel title={`Lyrics (${d.lyrics.length})`} className="xl:col-span-2">
 			<LyricsWorkbench versions={d.lyrics} lookups={d.lyrics_lookups} />
+		</Panel>
+	);
+}
+
+/**
+ * Every word the analyzer heard, in order, lined up on the bar grid. Prefers the alignment's words (Whisper on the
+ * separated vocals) over the first pass's; hidden until the track is analyzed.
+ */
+export function RoughLyricsPanel({ insight: d }: { insight: TrackInsight }) {
+	const a = d.analysis;
+	if (!a || a.status !== 'DONE') return null;
+	const al = d.alignment;
+	const aligned = al?.status === 'DONE' && al.words?.length && al.word_times ? { words: al.words, word_times: al.word_times } : null;
+	const heard = aligned ?? (a.words?.length && a.word_times ? { words: a.words, word_times: a.word_times } : null);
+	if (!heard) return null;
+	const bars = bar_starts(a.downbeats, a.grid_beats ?? a.beats);
+	return (
+		<Panel title="Rough lyrics" aside={<span className="text-[12px] text-muted-foreground">{heard.words.length} words · {aligned ? 'alignment' : 'first pass'}{bars.length < 2 ? ' · no beat grid' : ''}</span>} className="xl:col-span-2">
+			<RoughLyrics words={heard.words} word_times={heard.word_times} bars={bars} />
 		</Panel>
 	);
 }

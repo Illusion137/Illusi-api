@@ -7,7 +7,7 @@ import { Empty, KV, Mark, Mono, Panel } from '@/components/kit/kit';
 import { Ago } from '@/components/kit/time';
 import { MergeTray } from '@/components/tracks/merge_tray';
 import { Cover } from '@/components/entity/artwork';
-import { ArtworkPanel, ItunesPanel, ListenPanel, LyricsPanel, track_art } from '@/components/track/insight_panels';
+import { ArtworkPanel, ItunesPanel, ListenPanel, LyricsPanel, RoughLyricsPanel, track_art } from '@/components/track/insight_panels';
 import type { TrackInsight } from '@/components/track/insight_panels';
 import { PlaybackProvider } from '@/components/track/playback';
 import { api } from '@/lib/server/api';
@@ -161,6 +161,7 @@ export default async function TrackPage({ params }: PageProps<'/tracks/[id]'>) {
 				<Panel title="Recent audit entries" flush className="xl:col-span-2">
 					<AuditTable items={d.audit} />
 				</Panel>
+				<RoughLyricsPanel insight={insight} />
 			</div>
 		</PlaybackProvider>
 	);
