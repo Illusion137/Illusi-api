@@ -279,6 +279,7 @@ The database is the source of truth, so no separate queue table is needed. On st
 | `ANALYZER_TMP_DIR` | Directory for temporary downloads (cleared on startup) |
 | `ANALYZER_CONCURRENCY` | Number of jobs running at once (default 1) |
 | `ANALYZER_JOB_TIMEOUT_MS` | Per-job timeout |
+| `ANALYZER_VOCALS_TIMEOUT_MS` | Timeout of one vocals job (default 20 minutes; runs six models over the whole track) |
 | `ANALYZER_ALIGNMENT_TIMEOUT_MS` | Timeout of one alignment job (default 20 minutes; it takes minutes of CPU) |
 | `MEDIA_DIR` | Directory holding uploaded media (`<resource_id>` files). Never written to or deleted from by the analyzer. |
 
@@ -313,7 +314,7 @@ The database is the source of truth, so no separate queue table is needed. On st
 
 ### 2.11 Vocal detection
 
-Finds where a track has a voice (singing or talking) and where it's instrumental, for line-syncing unsynced lyrics.
+Finds where a track has a voice (singing or talking) and where it's instrumental, running for every track with uploaded media (and helping align unsynced lyrics).
 
 - **Model**: Essentia's Discogs-EffNet embeddings and its voice/instrumental head, both as ONNX, run by the analyzer.
   The models are CC BY-NC-SA 4.0 (non-commercial).
@@ -1117,12 +1118,12 @@ Rows in `media_table` are created **only by client uploads**.
 
 ### 13.2 Validation and storage
 
-- **Size**: up to `MEDIA_MAX_BYTES`.
+- **Size**: stored files must be at most `MEDIA_MAX_BYTES` (default 200 MiB). Uploads between `MEDIA_MAX_BYTES` and `MEDIA_COMPRESSIBLE_MAX_BYTES` (default 512 MiB) are still accepted, stripped to audio-only, and compressed (`MEDIA_COMPRESSED_AAC_BITRATE`, lowered further if needed to fit multi-hour durations) before storing, or rejected with `413` if the compressed audio still exceeds `MEDIA_MAX_BYTES`.
 - **Disk space**: with less than `DISK_MIN_FREE_GB` free on the media disk, refuse the upload with `507` before reading the body. Database writes are never refused for disk space.
-- **Audio only**: check the type by sniffing the file's magic bytes (for example mp3, m4a/aac, flac, ogg/opus, wav). Don't trust the client's `Content-Type`.
+- **Audio only**: check the type by sniffing the file's magic bytes (for example mp3, m4a/aac, mov/m4v, flac, ogg/opus, wav, caf, aiff). Don't trust the client's `Content-Type`.
 - **Storing the file**:
   1. Stream it to a temp file in `MEDIA_DIR/.incoming/`, computing a SHA-256 along the way.
-  2. Convert it with ffmpeg to AAC in an `.m4a` container, at `MEDIA_AAC_BITRATE` (default `256k`). AAC input is remuxed without re-encoding. Only the first audio stream is kept, with `+faststart` so ranged playback starts early. Input ffmpeg can't decode is rejected with `422`.
+  2. Convert it with ffmpeg to audio-only AAC in an `.m4a` container (`-vn -sn -dn`): normal-sized AAC input is remuxed without re-encoding (`MEDIA_AAC_BITRATE`, default `256k`, for non-AAC); oversized uploads (`> MEDIA_MAX_BYTES`) are re-encoded/compressed so only the audio stream reaches storage/the bucket at `<= MEDIA_MAX_BYTES`. Input ffmpeg can't decode is rejected with `422`.
   3. Rename it atomically to `MEDIA_DIR/<uuid>.m4a`.
   4. `resource_id` = `<uuid>.m4a`.
 - **No duplicates**: if this track already has media with the same hash of the **uploaded** bytes, discard the upload and return the existing row.
@@ -1139,11 +1140,11 @@ Rows in `media_table` are created **only by client uploads**.
 
 ### 13.4 Requesting media from clients
 
-The server asks clients to upload audio they've **already downloaded locally**.
-`user_tracks_table.downloaded_at` shows which tracks those are.
+The server asks clients to upload audio they've **already downloaded locally** (`track_downloads_table` per device,
+regardless of whether the track is in the library or only in a playlist).
 
 - **New action** (§0.1): `{ type: 'UPLOAD_MEDIA', token, track_id }`. It's issued for tracks where:
-  - the user's `downloaded_at` is set;
+  - the device has an active `track_downloads_table` row without a permanent `upload_error` (`413`/`415`/`422`);
   - the track has **no** `media_table` row yet.
 - **Order**: the copies most wanted go first:
   1. `imported` or `backpacked` (§17) tracks, which have no other source (backpacked first, longest unavailable first);
@@ -1212,13 +1213,13 @@ database. Clients keep it current by fulfilling `FETCH_NEW_RELEASES` actions.
 
 ### 15.3 Client checks (`FETCH_NEW_RELEASES`)
 
-- `GET /new-releases/me?services=spotify,soundcloud,...` names the services the client is logged into.
-  - Supported services: `applemusic`, `spotify`, `soundcloud`, `youtube_music`, `deezer`, `tidal`, `amazonmusic`, `audiomack`, `bandlab`, `pandora`.
-- For each named service, the response adds one action per library artist that has an ID on that service and is due a check.
+- `GET /new-releases/me?services=spotify,soundcloud,...` or `POST /sync/pull` with `{ services: [...] }` names the services the client is logged into.
+  - Supported services: `applemusic`, `spotify`, `soundcloud`, `youtube_music`, `deezer`, `tidal`, `amazonmusic`, `audiomack`, `bandlab`, `pandora` (SoundCloud also resolves artists linked only by `soundcloud_permalink` via `soundcloud_users_table`).
+- For each named service, the response adds one action per library artist that has an ID on that service and is due a check (client-only services first before `applemusic`, most played/collected and never-checked artists first).
   - **Due**: never checked, or the last check is older than `NEW_RELEASES_RECHECK_HOURS`.
   - **Not re-issued**: once handed out, an artist isn't handed out again for `NEW_RELEASES_REQUEST_COOLDOWN_MIN`.
-  - **Limit**: at most `NEW_RELEASES_MAX_ACTIONS` actions in total, taking turns between services.
-- New table `artist_release_checks_table (artist_id, service, requested_at, checked_at, checked_by)`.
+  - **Limit**: at most `NEW_RELEASES_MAX_ACTIONS` (default 25) actions in total, taking turns between services.
+- New table `artist_release_checks_table (artist_id, service, requested_at, checked_at, checked_by, attempts, retry_after, last_error)`: failing server checks back off exponentially instead of pinning at the front of `due_applemusic_artists`.
 - **Fulfilment**: `POST /ingest/new_releases` with `{ token, artist_id, service, contribution_id?, releases?, soundcloud_items? }`.
   - The token target is `service:artist_id` (§0.2).
   - `releases` is a §9.1 contribution graph. It is scoped to the target artist (§0.2.5):

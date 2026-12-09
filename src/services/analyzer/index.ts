@@ -63,6 +63,8 @@ let stopping = false;
 let stop_controller = new AbortController();
 let listeners_registered = false;
 let workers: Promise<void>[] = [];
+let backlog_loop: Promise<void> | null = null;
+const BACKLOG_RETRY_POLL_MS = 60_000;
 /** Resolves when the analyzer is healthy; replaced while the queue is paused. */
 let gate = new Promise<void>(() => undefined);
 let gate_pending = true;
@@ -260,7 +262,7 @@ async function run_vocals_job(job: Job): Promise<boolean> {
 	const target = await resolve_vocals_target(job.track_id);
 	if (!target) return false;
 
-	const signal = AbortSignal.timeout(config.ANALYZER_JOB_TIMEOUT_MS);
+	const signal = AbortSignal.timeout(config.ANALYZER_VOCALS_TIMEOUT_MS);
 	const temps: string[] = [];
 	let file_path: string | null = null;
 	try {
@@ -379,29 +381,53 @@ async function start_inner() {
 	await gate;
 	if (stopping) return;
 
-	const backlog = await eligible_track_ids();
-	const vocals_backlog = await eligible_vocals_track_ids();
-	const alignment_backlog = await eligible_alignment_track_ids();
-	const outdated = await outdated_sample_track_ids();
-	await enqueue([
+	await enqueue_backlog(true);
+	backlog_loop = poll_backlog();
+}
+
+async function enqueue_backlog(initial: boolean): Promise<void> {
+	const [backlog, vocals_backlog, alignment_backlog, outdated] = await Promise.all([
+		eligible_track_ids(),
+		eligible_vocals_track_ids(),
+		eligible_alignment_track_ids(),
+		outdated_sample_track_ids()
+	]);
+	const queued = await enqueue([
 		...backlog.map((track_id): NewJob => ({ kind: 'sample', track_id })),
 		...vocals_backlog.map((track_id): NewJob => ({ kind: 'vocals', track_id })),
 		...alignment_backlog.map((track_id): NewJob => ({ kind: 'alignment', track_id })),
 		...outdated.map((track_id): NewJob => ({ kind: 'sample', track_id, upgrade: true }))
 	]);
-	log.info(`queued ${backlog.length} sample, ${vocals_backlog.length} vocals, ${alignment_backlog.length} alignment and ${outdated.length} sample refresh job(s) from the backlog`);
+	if (initial || queued > 0) {
+		log.info(`queued ${backlog.length} sample, ${vocals_backlog.length} vocals, ${alignment_backlog.length} alignment and ${outdated.length} sample refresh job(s) from the backlog`);
+	}
 }
 
-/** Graceful shutdown: stop pulling jobs, let running jobs finish or time out, then clear temp files. */
+async function poll_backlog(): Promise<void> {
+	while (!stopping) {
+		await sleep(BACKLOG_RETRY_POLL_MS, stop_controller.signal);
+		if (stopping) break;
+		await wait_gate();
+		if (stopping) break;
+		try {
+			await enqueue_backlog(false);
+		} catch (err) {
+			log.error('analyzer backlog poll failed', err);
+		}
+	}
+}
+
+/** Graceful shutdown: stop pulling new jobs, let running jobs finish or time out, then clear temp files. */
 export async function stop(): Promise<void> {
 	if (!started) return;
 	stopping = true;
 	tracker.halt();
 	stop_controller.abort();
 	queue.close();
-	await Promise.allSettled(workers);
+	await Promise.allSettled([...workers, ...(backlog_loop ? [backlog_loop] : [])]);
 	await tracker.stopped();
 	workers = [];
+	backlog_loop = null;
 	await empty_tmp_dir();
 	started = false;
 	log.info('analyzer queue stopped');

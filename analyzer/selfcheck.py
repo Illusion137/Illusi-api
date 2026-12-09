@@ -112,6 +112,15 @@ def check_ffmpeg_decode() -> None:
             check(False, "undecodable file raises DecodeError")
         except DecodeError:
             check(True, "undecodable file raises DecodeError")
+        fake_bin = os.path.join(d, "fake-ffmpeg.sh")
+        with open(fake_bin, "w") as f:
+            f.write("#!/bin/sh\necho 'Error closing file: No space left on device' >&2\nexit 1\n")
+        os.chmod(fake_bin, 0o755)
+        try:
+            decode_to_wav(junk, tempfile.mkdtemp(dir=d), fake_bin)
+            check(False, "disk-full ffmpeg error raises ModelError")
+        except ModelError:
+            check(True, "disk-full ffmpeg error raises ModelError")
 
 
 def check_vocals_helpers() -> None:
@@ -268,6 +277,55 @@ def main() -> None:
             check(request(base, "POST", "/alignment", {"path": bad})[0] == 422, "alignment: undecodable -> 422")
             check(request(base, "POST", "/other", {"path": good})[0] == 404, "unknown route -> 404")
             check(all(os.path.exists(p) for p in (good, bad, boom)), "no input file deleted on errors")
+
+            import socket
+            from server import State
+
+            entered = threading.Event()
+            release = threading.Event()
+            calls = []
+
+            real_good = os.path.realpath(good)
+
+            class BlockingAnalyzer(FakeAnalyzer):
+                def analyze(self, path: str) -> dict:
+                    calls.append(path)
+                    if path == real_good:
+                        entered.set()
+                        release.wait(5)
+                    return super().analyze(path)
+
+            state = State()
+            b_httpd = serve(BlockingAnalyzer, "127.0.0.1", 0, state=state)
+            b_base = f"http://127.0.0.1:{b_httpd.server_address[1]}"
+            threading.Thread(target=b_httpd.serve_forever, daemon=True).start()
+            try:
+                for _ in range(50):
+                    if request(b_base, "GET", "/health")[0] == 200:
+                        break
+                    time.sleep(0.05)
+
+                def raw_post(path_arg: str) -> socket.socket:
+                    payload = json.dumps({"path": path_arg}).encode()
+                    s = socket.create_connection(("127.0.0.1", b_httpd.server_address[1]), timeout=5)
+                    s.sendall(
+                        f"POST /analyze HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+                        f"Content-Length: {len(payload)}\r\n\r\n".encode() + payload
+                    )
+                    return s
+
+                s1 = raw_post(good)
+                check(entered.wait(2), "first request acquires analyzer lock")
+                s2 = raw_post(bad)
+                time.sleep(0.1)
+                s1.close()
+                s2.close()
+                release.set()
+                time.sleep(0.2)
+                check(calls == [real_good], "disconnected queued request is skipped without calling analyzer")
+            finally:
+                release.set()
+                b_httpd.shutdown()
     finally:
         httpd.shutdown()
     print("all checks passed")

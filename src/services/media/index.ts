@@ -20,7 +20,8 @@ import { parse_range } from './range';
 import { remote_media_url } from './remote';
 import { resource_ext, resource_path } from './resource_id';
 import { MIME_BY_EXT } from './sniff';
-import { backpacked_upload_track_ids, imported_upload_track_ids, lyrics_upload_track_ids, pending_upload_track_ids, soundcloud_upload_track_ids, store_upload, token_target, user_can_access_tracks } from './store';
+import type { UploadErrorReason } from './store';
+import { backpacked_upload_track_ids, imported_upload_track_ids, lyrics_upload_track_ids, mark_upload_error, pending_upload_track_ids, soundcloud_upload_track_ids, store_upload, token_target, user_can_access_tracks } from './store';
 import { M4A_KIND, transcode_to_m4a } from './transcode';
 import { receive_upload } from './upload';
 
@@ -42,6 +43,15 @@ const upload_fields_schema = z.object({
 });
 
 const upload_limit = rate_limit_user('media_upload', config.MEDIA_UPLOADS_PER_HOUR, 60 * 60_000);
+const MULTIPART_OVERHEAD_BYTES = 1024 * 1024;
+
+function upload_refusal_reason(err: unknown): UploadErrorReason | null {
+	if (!(err instanceof HttpError)) return null;
+	if (err.status === 413 && err.message === 'file too large') return 'too_large';
+	if (err.status === 415) return 'unsupported_type';
+	if (err.status === 422) return 'undecodable';
+	return null;
+}
 
 /** The track's first media (the one served), if any. */
 async function existing_media(track_id: string) {
@@ -78,11 +88,21 @@ media_router.post('/tracks/:id/media', require_disk_space, upload_limit, async (
 	const current = await existing_media(track_id);
 	if (current) refuse(new HttpError(409, 'track already has media', { code: 'TRACK_HAS_MEDIA', media: current }));
 
+	const receive_limit = Math.max(config.MEDIA_MAX_BYTES, config.MEDIA_COMPRESSIBLE_MAX_BYTES);
+	const content_length = Number(req.headers['content-length']);
+	if (Number.isFinite(content_length) && content_length > receive_limit + MULTIPART_OVERHEAD_BYTES) {
+		await mark_upload_error(user.id, user.sid, [track_id, requested.data], 'too_large').catch(() => undefined);
+		log.warn('refused oversized media upload', { track_id, user_id: user.id, content_length, max_bytes: receive_limit });
+		refuse(new HttpError(413, 'file too large', { max_bytes: receive_limit }));
+	}
+
 	const incoming_dir = path.join(config.MEDIA_DIR, '.incoming');
 	let upload;
 	try {
-		upload = await receive_upload(req, incoming_dir, config.MEDIA_MAX_BYTES);
+		upload = await receive_upload(req, incoming_dir, receive_limit);
 	} catch (err) {
+		const reason = upload_refusal_reason(err);
+		if (reason) await mark_upload_error(user.id, user.sid, [track_id, requested.data], reason).catch(() => undefined);
 		res.setHeader('Connection', 'close');
 		throw err;
 	}
@@ -97,7 +117,13 @@ media_router.post('/tracks/:id/media', require_disk_space, upload_limit, async (
 			res.status(200).json({ media: duplicate, duplicate: true });
 			return;
 		}
-		encoded = await transcode_to_m4a(upload.temp_path, incoming_dir);
+		const compressed = upload.size > config.MEDIA_MAX_BYTES;
+		encoded = await transcode_to_m4a(upload.temp_path, incoming_dir, compressed);
+		const encoded_bytes = (await stat(encoded)).size;
+		if (encoded_bytes > config.MEDIA_MAX_BYTES) {
+			log.warn('refused oversized media after compression', { track_id, user_id: user.id, uploaded_bytes: upload.size, encoded_bytes, max_bytes: config.MEDIA_MAX_BYTES });
+			throw new HttpError(413, 'file too large', { max_bytes: config.MEDIA_MAX_BYTES });
+		}
 		// Dedupe stays keyed on the uploaded bytes: the encoder output isn't byte-stable across ffmpeg versions.
 		const result = await store_upload({
 			user,
@@ -109,9 +135,13 @@ media_router.post('/tracks/:id/media', require_disk_space, upload_limit, async (
 			started
 		});
 		if (!result.duplicate) {
-			log.info('media stored', { track_id, resource_id: result.media.resource_id, uploaded_bytes: upload.size, source: upload.kind.ext, user_id: user.id });
+			log.info('media stored', { track_id, resource_id: result.media.resource_id, uploaded_bytes: upload.size, encoded_bytes, compressed, source: upload.kind.ext, user_id: user.id });
 		}
 		res.status(result.duplicate ? 200 : 201).json(result);
+	} catch (err) {
+		const reason = upload_refusal_reason(err);
+		if (reason) await mark_upload_error(user.id, user.sid, [track_id, requested.data], reason).catch(() => undefined);
+		throw err;
 	} finally {
 		// The encoded file is gone already if it was moved into place.
 		await rm(upload.temp_path, { force: true });

@@ -69,10 +69,14 @@ const schema = z.object({
 	ANALYZER_TMP_DIR: z.string().default(path.resolve('data/analyzer_tmp')),
 	ANALYZER_CONCURRENCY: num(1),
 	ANALYZER_JOB_TIMEOUT_MS: num(5 * 60_000),
+	/** `/vocals` runs six models (incl. Whisper, MMS_FA and Beat This!) over the whole track on CPU. */
+	ANALYZER_VOCALS_TIMEOUT_MS: num(20 * 60_000),
 	/** `/alignment` separates the stems first: minutes of CPU per track. */
 	ANALYZER_ALIGNMENT_TIMEOUT_MS: num(20 * 60_000),
 	MEDIA_DIR: z.string().default(path.resolve('data/media')),
 	MEDIA_MAX_BYTES: num(200 * 1024 * 1024),
+	/** Second threshold for larger/video uploads: read, audio-extracted and compressed down to <= MEDIA_MAX_BYTES before storage. */
+	MEDIA_COMPRESSIBLE_MAX_BYTES: num(512 * 1024 * 1024),
 	/** Behind nginx: `GET /media/:id` answers with `X-Accel-Redirect: <prefix><resource_id>` and nginx serves the file. Empty streams it from Node. */
 	MEDIA_ACCEL_PREFIX: z.string().regex(/^(\/[a-z_]+\/)?$/u).default(''),
 	/**
@@ -88,6 +92,8 @@ const schema = z.object({
 	MEDIA_S3_REGION: z.string().default('us-east-1'),
 	/** Uploads are stored as AAC `.m4a`; non-AAC input is encoded at this bitrate (ffmpeg `-b:a`). */
 	MEDIA_AAC_BITRATE: z.string().regex(/^\d+k$/u).default('256k'),
+	/** Target AAC bitrate (or lower to fit MEDIA_MAX_BYTES on very long tracks) when compressing uploads above MEDIA_MAX_BYTES. */
+	MEDIA_COMPRESSED_AAC_BITRATE: z.string().regex(/^\d+k$/u).default('128k'),
 	/** Track uploads per user and hour: a first sync uploads the whole library in one go. */
 	MEDIA_UPLOADS_PER_HOUR: num(1000),
 	MEDIA_TRANSCODE_CONCURRENCY: num(2),
@@ -150,7 +156,7 @@ const schema = z.object({
 	NEW_RELEASES_RECHECK_HOURS: num(12),
 	/** A handed-out check isn't handed out again for this long, unless it gets fulfilled. */
 	NEW_RELEASES_REQUEST_COOLDOWN_MIN: num(30),
-	NEW_RELEASES_MAX_ACTIONS: num(5),
+	NEW_RELEASES_MAX_ACTIONS: num(25),
 	/** How often the server checks due library artists on Apple Music itself, and how many per pass (0 turns it off). */
 	NEW_RELEASES_SERVER_INTERVAL_MIN: num(10),
 	NEW_RELEASES_SERVER_BATCH: num(25),

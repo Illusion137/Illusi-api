@@ -21,7 +21,7 @@ import { ITunesStoppedError } from '../itunes/client';
 import { artwork_600 } from '../itunes/mapping';
 import { release_window, scope_graph } from './logic';
 import type { ReleaseWindow } from './logic';
-import { due_applemusic_artists, linked_applemusic_albums, mark_checked } from './query';
+import { due_applemusic_artists, linked_applemusic_albums, mark_check_failed, mark_checked } from './query';
 
 const log = logger('releases');
 
@@ -132,9 +132,10 @@ function idle(ms: number) {
 
 /** One pass over the due artists, oldest check first. An artist that fails is retried on a later pass. */
 export async function check_due_artists(lookups: ITunesLookups = itunes_lookups, now = new Date()): Promise<void> {
-	const checked_before = new Date(now.getTime() - config.NEW_RELEASES_RECHECK_HOURS * 3_600_000);
+	const recheck_ms = config.NEW_RELEASES_RECHECK_HOURS * 3_600_000;
+	const checked_before = new Date(now.getTime() - recheck_ms);
 	if (lookups === itunes_lookups) await tracker.gate();
-	const due = await due_applemusic_artists(db, checked_before, tracker.setting('batch', config.NEW_RELEASES_SERVER_BATCH));
+	const due = await due_applemusic_artists(db, checked_before, tracker.setting('batch', config.NEW_RELEASES_SERVER_BATCH), now);
 	for (const [i, { artist_id, applemusic_id }] of due.entries()) {
 		if (lookups === itunes_lookups) await tracker.gate();
 		if (!running && lookups === itunes_lookups) return;
@@ -146,8 +147,10 @@ export async function check_due_artists(lookups: ITunesLookups = itunes_lookups,
 			tracker.succeed();
 		} catch (err) {
 			if (err instanceof ITunesStoppedError) throw err;
-			log.warn(`release check of artist ${artist_id} failed`, err instanceof Error ? err.message : err);
+			const message = err instanceof Error ? err.message : String(err);
+			log.warn(`release check of artist ${artist_id} failed`, message);
 			tracker.fail(artist_id, err);
+			await mark_check_failed(db, artist_id, 'applemusic', message, recheck_ms, now).catch(() => undefined);
 		}
 	}
 	tracker.set_queue(0);

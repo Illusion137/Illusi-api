@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { HttpError, json_body, parse_body, require_user } from '../../core/http';
 import { rate_limit_user } from '../../core/rate_limit';
 import { decode_cursor } from './cursor';
+import { parse_services } from '../releases/logic';
 import { pull } from './pull';
 import { push } from './push';
 import { pull_body_schema, push_body_schema } from './types';
@@ -16,7 +17,7 @@ sync_router.post('/sync/pull', rate_limit_user('sync_pull', 240, 60_000), json_b
 	const body = parse_body(pull_body_schema, req.body ?? {});
 	const cursor = body.cursor ? decode_cursor(body.cursor) : null;
 	if (body.cursor && !cursor) throw new HttpError(400, 'invalid cursor');
-	res.json(await pull(user, cursor));
+	res.json(await pull(user, cursor, parse_services(body.services ?? [])));
 });
 
 sync_router.post('/sync/push', rate_limit_user('sync_push', 120, 60_000), json_body('16mb'), async (req, res) => {

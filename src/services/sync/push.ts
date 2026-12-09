@@ -162,7 +162,15 @@ class PushApplier {
 		} else if (has === true) {
 			const downloaded_at = r.downloaded_at ?? this.now;
 			await this.tx.insert(d).values({ session_family_id: this.session_family_id, user_id: this.user_id, track_id, downloaded_at })
-				.onConflictDoUpdate({ target: [d.session_family_id, d.track_id], set: { downloaded_at, modified_at: this.now } });
+				.onConflictDoUpdate({
+					target: [d.session_family_id, d.track_id],
+					set: {
+						downloaded_at,
+						// A re-download gives a previously refused upload (413/415/422) another chance; routine pushes keep it suppressed.
+						upload_error: sql`case when ${d.downloaded_at} is distinct from excluded.downloaded_at then null else ${d.upload_error} end`,
+						modified_at: this.now
+					}
+				});
 		}
 	}
 

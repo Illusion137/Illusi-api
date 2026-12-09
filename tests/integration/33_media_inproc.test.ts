@@ -1,4 +1,4 @@
-import { rm } from 'node:fs/promises';
+import { rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { start_inproc_app } from './inproc_app';
@@ -83,15 +83,27 @@ describe('media upload errors', () => {
 		expect(res.body).toMatchObject({ code: 'ACTION_TOKEN_INVALID' });
 	});
 
-	it('refuses uploads over the size limit', async () => {
+	it('refuses uploads over the compressible limit, and compresses uploads between MEDIA_MAX_BYTES and MEDIA_COMPRESSIBLE_MAX_BYTES', async () => {
 		const user = await create_user('media-big');
-		const [t] = await imported_track(user);
-		const original = config.MEDIA_MAX_BYTES;
+		const [rejected, compressed_track] = await imported_track(user, 2);
+		const orig_max = config.MEDIA_MAX_BYTES;
+		const orig_comp = config.MEDIA_COMPRESSIBLE_MAX_BYTES;
 		config.MEDIA_MAX_BYTES = 1_000;
+		config.MEDIA_COMPRESSIBLE_MAX_BYTES = 1_000;
 		try {
-			expect((await upload(user, t, [['file', wav_blob(), 'a.wav']])).status).toBe(413);
+			expect((await upload(user, rejected, [['file', wav_blob(), 'a.wav']])).status).toBe(413);
+			// Between MEDIA_MAX_BYTES (10 KB) and MEDIA_COMPRESSIBLE_MAX_BYTES (100 KB): compressed audio fits <= 10 KB and stores.
+			const wav = new Blob([new Uint8Array(wav_bytes(42, 16_000))], { type: 'audio/wav' });
+			expect(wav.size).toBeGreaterThan(10_000);
+			config.MEDIA_MAX_BYTES = 10_000;
+			config.MEDIA_COMPRESSIBLE_MAX_BYTES = 100_000;
+			const ok = await upload(user, compressed_track, [['file', wav, 'a.wav']]);
+			expect(ok.status).toBe(201);
+			const stored_size = (await stat(path.join(config.MEDIA_DIR, ok.body.media.resource_id as string))).size;
+			expect(stored_size).toBeLessThanOrEqual(10_000);
 		} finally {
-			config.MEDIA_MAX_BYTES = original;
+			config.MEDIA_MAX_BYTES = orig_max;
+			config.MEDIA_COMPRESSIBLE_MAX_BYTES = orig_comp;
 		}
 	});
 
@@ -242,6 +254,51 @@ describe('upload requests', () => {
 		expect(asked.slice(0, 3)).toEqual([imported, soundcloud, lyrics]);
 		expect(new Set(asked.slice(3))).toEqual(new Set([also_youtube, other]));
 		expect(await pending_upload_actions(auth_user(user), 2)).toHaveLength(2);
+	});
+
+	it('stops asking a device after 413/415/422 upload failures until the track is re-downloaded', async () => {
+		const user = await create_user('media-refuse-loop');
+		const [bad_type, bad_decode, too_big, too_big_hdr, field_err] = await imported_track(user, 5);
+		const dl_time = new Date(Date.now() - 10_000).toISOString();
+		await add_to_library(user, [bad_type, bad_decode, too_big, too_big_hdr, field_err], { downloaded_at: dl_time });
+		const u = auth_user(user);
+
+		expect((await upload(user, bad_type, [['file', new Blob([new Uint8Array(64)]), 'bad.bin']])).status).toBe(415);
+		const broken = Buffer.concat([Buffer.from('RIFF\0\0\0\0WAVE'), Buffer.alloc(300, 7)]);
+		expect((await upload(user, bad_decode, [['file', new Blob([new Uint8Array(broken)]), 'bad.wav']])).status).toBe(422);
+		expect((await upload(user, field_err, [['quality', 'x'.repeat(9_000)], ['file', wav_blob(), 'a.wav']])).status).toBe(413);
+
+		const original_max = config.MEDIA_MAX_BYTES;
+		const original_comp = config.MEDIA_COMPRESSIBLE_MAX_BYTES;
+		config.MEDIA_MAX_BYTES = 1_000;
+		config.MEDIA_COMPRESSIBLE_MAX_BYTES = 1_000;
+		try {
+			expect((await upload(user, too_big, [['file', wav_blob(), 'big.wav']])).status).toBe(413);
+			expect((await upload(user, too_big_hdr, [['file', new Blob([new Uint8Array(1_100_000)]), 'huge.wav']])).status).toBe(413);
+		} finally {
+			config.MEDIA_MAX_BYTES = original_max;
+			config.MEDIA_COMPRESSIBLE_MAX_BYTES = original_comp;
+		}
+
+		// Field-size 413 stays eligible; file-level 413/415/422 are suppressed.
+		expect((await pending_upload_actions(u, 10)).map(a => a.track_id)).toEqual([field_err]);
+
+		// Routine push with the same downloaded_at keeps the error suppressed.
+		await add_to_library(user, [bad_type], { downloaded_at: dl_time });
+		expect((await pending_upload_actions(u, 10)).map(a => a.track_id)).toEqual([field_err]);
+
+		// Re-downloading (newer downloaded_at) clears the error so the device is asked again.
+		await add_to_library(user, [bad_type], { downloaded_at: new Date().toISOString() });
+		expect(new Set((await pending_upload_actions(u, 10)).map(a => a.track_id))).toEqual(new Set([field_err, bad_type]));
+	});
+
+	it('requests downloaded tracks even when removed from user_tracks_table (e.g. playlist-only downloads)', async () => {
+		const user = await create_user('media-dl-only');
+		const [t] = await imported_track(user);
+		await add_to_library(user, [t], downloaded());
+		await query(`update user_tracks_table set deleted = true where user_id = $1 and track_id = $2`, [user.id, t]);
+		const actions = await pending_upload_actions(auth_user(user), 10);
+		expect(actions.map(a => a.track_id)).toEqual([t]);
 	});
 });
 

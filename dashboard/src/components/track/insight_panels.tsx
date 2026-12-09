@@ -1,6 +1,6 @@
 import { Mark, Mono, Panel } from '@/components/kit/kit';
 import { Ago } from '@/components/kit/time';
-import { Cover, animated_url } from '@/components/entity/artwork';
+import { AnimatedShape } from '@/components/entity/artwork';
 import type { AnimatedArtwork, Thumbnail } from '@/lib/types';
 import { LyricsWorkbench } from './lyrics_workbench';
 import type { LyricsLookup, LyricsVersion } from './lyrics_workbench';
@@ -126,12 +126,12 @@ export function ArtworkPanel({ insight: d }: { insight: TrackInsight }) {
 					</a>
 				))}
 				{animated?.square && (
-					<a href={animated_url(animated.square.file_id)} target="_blank" rel="noopener noreferrer">
-						<Cover thumbnails={[]} animated={animated} size={80} rounded="rounded" />
-						<div className="mt-0.5 font-mono text-[10px] text-brand">album · animated</div>
-					</a>
+					<AnimatedShape label="square" file={animated.square} width={80} bg_color={animated.bg_color} rounded="rounded" labelClassName="mt-0.5 text-[10px] text-brand" />
 				)}
-				{track_art(d).length === 0 && !animated && <p className="text-muted-foreground">No artwork.</p>}
+				{animated?.tall && (
+					<AnimatedShape label="tall" file={animated.tall} width={80} bg_color={animated.bg_color} rounded="rounded" labelClassName="mt-0.5 text-[10px] text-brand" />
+				)}
+				{track_art(d).length === 0 && !animated?.square && !animated?.tall && <p className="text-muted-foreground">No artwork.</p>}
 			</div>
 		</Panel>
 	);

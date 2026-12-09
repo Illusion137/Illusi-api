@@ -82,7 +82,11 @@ export interface SyncPullResponse extends SyncRows {
 	actions?: ActionType[];
 }
 
-export const pull_body_schema = z.object({ cursor: z.string().max(2048).nullish() });
+export const pull_body_schema = z.object({
+	cursor: z.string().max(2048).nullish(),
+	/** Services the client is logged into; emits background FETCH_NEW_RELEASES actions at the end of a pull. */
+	services: z.array(z.string().max(32)).max(16).optional()
+});
 
 const ref = z.string().trim().min(1).max(128);
 const time = z.union([z.string().max(64), z.number()]).transform((v, ctx) => {

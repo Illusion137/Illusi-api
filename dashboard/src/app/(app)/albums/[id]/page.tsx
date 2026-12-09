@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { AuditTable } from '@/components/entity/audit_table';
-import { Cover, animated_url } from '@/components/entity/artwork';
+import { AnimatedShape, Cover } from '@/components/entity/artwork';
 import { ServiceIds, short_id } from '@/components/entity/entity';
 import { TrackRows } from '@/components/entity/track_rows';
 import { KV, Mark, Mono, Panel } from '@/components/kit/kit';
@@ -62,8 +62,8 @@ export default async function AlbumPageView({ params }: PageProps<'/albums/[id]'
 					>
 						{a.animated_artwork && (
 							<div className="mb-3 flex items-end gap-3">
-								{a.animated_artwork.square && <Shape label="square" file={a.animated_artwork.square} />}
-								{a.animated_artwork.tall && <Shape label="tall" file={a.animated_artwork.tall} />}
+								{a.animated_artwork.square && <AnimatedShape label="square" file={a.animated_artwork.square} bg_color={a.animated_artwork.bg_color} />}
+								{a.animated_artwork.tall && <AnimatedShape label="tall" file={a.animated_artwork.tall} bg_color={a.animated_artwork.bg_color} />}
 							</div>
 						)}
 						<KV rows={[
@@ -104,16 +104,5 @@ export default async function AlbumPageView({ params }: PageProps<'/albums/[id]'
 				<Panel title="History" flush className="xl:col-span-2"><AuditTable items={d.audit} /></Panel>
 			</div>
 		</>
-	);
-}
-
-function Shape({ label, file }: { label: string; file: { file_id: string; width: number | null; height: number | null } }) {
-	const w = 140;
-	const h = file.width && file.height ? Math.round(w * file.height / file.width) : w;
-	return (
-		<a href={animated_url(file.file_id)} target="_blank" rel="noopener noreferrer" className="block">
-			<video src={animated_url(file.file_id)} autoPlay muted loop playsInline className="rounded-md bg-muted object-cover" style={{ width: w, height: h }} />
-			<div className="mt-1 font-mono text-[11px] text-muted-foreground">{label} · {file.width}×{file.height}</div>
-		</a>
 	);
 }

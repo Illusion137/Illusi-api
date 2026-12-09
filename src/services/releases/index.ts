@@ -10,6 +10,7 @@ import { PendingEvents } from '../../core/events';
 import { HttpError, json_body, parse_body, require_user } from '../../core/http';
 import { ProvenanceLog } from '../../core/provenance';
 import { rate_limit_user } from '../../core/rate_limit';
+import { enrich_service_ids } from '../../core/enrich';
 import { apply_graph, CONTRIBUTE_MAX_ENTITIES, CONTRIBUTE_MAX_RELATIONS, flush_engine_events, graph_counts, raw_graph_schema, validate_graph } from '../entities';
 import { flatten_items, unwrap_items, write_batch } from '../soundcloud';
 import {
@@ -75,7 +76,7 @@ async function new_releases(window: ReleaseWindow, limit: number, user_id?: stri
  * FETCH_NEW_RELEASES actions for library artists on the services the client says it's logged into
  *. Each handed-out check is marked requested so the next load doesn't ask for it again.
  */
-async function release_check_actions(user: AuthUser, services: readonly ReleaseService[], window: ReleaseWindow): Promise<ActionType[]> {
+export async function release_check_actions(user: AuthUser, services: readonly ReleaseService[], window: ReleaseWindow): Promise<ActionType[]> {
 	const limit = config.NEW_RELEASES_MAX_ACTIONS;
 	if (services.length === 0 || limit <= 0) return [];
 	const now = window.until;
@@ -218,6 +219,8 @@ releases_router.post('/ingest/new_releases', rate_limit_user('new_releases_inges
 			const prov = new ProvenanceLog('soundcloud', user.id, action.jti);
 			const pending = new PendingEvents();
 			await write_batch(tx, user.id, scoped.batch, prov, pending);
+			const enriched = await enrich_service_ids(tx, body.artist_id, { soundcloud_id: String(sc_user_id) }, { source: 'soundcloud', user_id: user.id, events: pending });
+			prov.touch('service_ids_table', body.artist_id, enriched.filled);
 			if (prov.entities.length > 0) await prov.write(tx);
 			events.push(pending);
 			response = {

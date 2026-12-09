@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 const flags = vi.hoisted(() => {
 	process.env.ANALYZER_JOB_TIMEOUT_MS = '400';
+	process.env.ANALYZER_VOCALS_TIMEOUT_MS = '400';
 	return { only: [] as string[], fail_resolve: 0, fail_rebuild: false };
 });
 
@@ -334,7 +335,7 @@ describe('analyzer jobs from media', () => {
 });
 
 describe('which tracks get vocals and in what order', () => {
-	it('skips vocals for a track with word-synced lyrics or no lyrics, still analyzing the sample', async () => {
+	it('runs vocals for every track with media including word-synced and lyricless ones, skipping alignment', async () => {
 		const synced = await seed_track({ media: uuid(), lyrics: ['NONE', 'WORD'] });
 		const bare = await seed_track({ media: uuid(), lyrics: [] });
 		await start();
@@ -343,47 +344,54 @@ describe('which tracks get vocals and in what order', () => {
 		await wait(async () => {
 			expect(await sample_of(synced.id)).toBeDefined();
 			expect(await sample_of(bare.id)).toBeDefined();
+			expect(await vocals_of(synced.id)).toMatchObject({ status: 'DONE', words: ['hello'] });
+			expect(await vocals_of(bare.id)).toMatchObject({ status: 'DONE', words: ['hello'] });
 		});
 		await new Promise(resolve => setTimeout(resolve, 150));
-		expect(calls.filter(c => c.url.endsWith('/vocals'))).toHaveLength(0);
-		expect(await vocals_of(synced.id)).toBeUndefined();
-		expect(await vocals_of(bare.id)).toBeUndefined();
+		expect(calls.filter(c => c.url.endsWith('/alignment'))).toHaveLength(0);
 		await stop();
 	});
 
-	it('analyzes vocals and aligns a played track with line-synced lyrics, neither for word-synced ones', async () => {
+	it('analyzes vocals for both and aligns a played track with line-synced lyrics, never word-synced ones', async () => {
 		const t = await seed_track({ media: uuid(), lyrics: ['LINE'] });
 		const worded = await seed_track({ media: uuid(), lyrics: ['LINE', 'WORD'] });
 		await pool.query('insert into track_play_counts_table (track_id, plays) values ($1, 2), ($2, 2)', [t.id, worded.id]);
 		await start();
 		emit('media_inserted', { track_id: worded.id, resource_id: worded.resource_id! });
 		emit('media_inserted', { track_id: t.id, resource_id: t.resource_id! });
-		await wait(async () => expect(await vocals_of(t.id)).toMatchObject({ status: 'DONE' }));
-		await wait(async () => expect(await alignment_of(t.id)).toMatchObject({ status: 'DONE' }));
+		await wait(async () => {
+			expect(await vocals_of(t.id)).toMatchObject({ status: 'DONE' });
+			expect(await vocals_of(worded.id)).toMatchObject({ status: 'DONE' });
+			expect(await alignment_of(t.id)).toMatchObject({ status: 'DONE' });
+		});
 		expect(calls.filter(c => c.url.endsWith('/alignment'))).toHaveLength(1);
-		expect(await vocals_of(worded.id)).toBeUndefined();
+		expect(await alignment_of(worded.id)).toBeUndefined();
 		await stop();
 	});
 
-	it('analyzes vocals once unsynced lyrics are stored for a track that had none', async () => {
+	it('aligns a played track once unsynced lyrics are stored after media already got vocals', async () => {
 		const t = await seed_track({ media: uuid(), lyrics: [] });
+		await pool.query('insert into track_play_counts_table (track_id, plays) values ($1, 2)', [t.id]);
 		await start();
 		emit('media_inserted', { track_id: t.id, resource_id: t.resource_id! });
-		await wait(async () => expect(await sample_of(t.id)).toBeDefined());
-		expect(await vocals_of(t.id)).toBeUndefined();
+		await wait(async () => {
+			expect(await sample_of(t.id)).toBeDefined();
+			expect(await vocals_of(t.id)).toMatchObject({ status: 'DONE', words: ['hello'] });
+		});
+		expect(await alignment_of(t.id)).toBeUndefined();
 		await add_lyrics(t.id, 'NONE');
 		emit('lyrics_stored', { track_id: t.id });
-		await wait(async () => expect(await vocals_of(t.id)).toMatchObject({ status: 'DONE', words: ['hello'] }));
+		await wait(async () => expect(await alignment_of(t.id)).toMatchObject({ status: 'DONE' }));
 		await stop();
 	});
 
-	it('leaves the backlog of vocals alone for tracks whose lyrics are word synced', async () => {
+	it('analyzes the backlog of vocals on start even when lyrics are word synced', async () => {
 		const t = await seed_track({ media: uuid(), lyrics: ['WORD'] });
 		await pool.query('insert into track_sample_data_table (id, mood, tempo, brightness, key, acousticness, instrumentalness, liveness, danceability, arousal, valence, speechiness, version) values ($1, $2, 1, 1, $3, 0, 0, 0, 0, 0, 0, 0, 2)', [t.id, 'Low Energy', 'C']);
 		flags.only = [t.id];
 		await start();
-		await new Promise(resolve => setTimeout(resolve, 200));
-		expect(calls.filter(c => c.url.endsWith('/vocals'))).toHaveLength(0);
+		await wait(async () => expect(await vocals_of(t.id)).toMatchObject({ status: 'DONE' }));
+		expect(calls.filter(c => c.url.endsWith('/alignment'))).toHaveLength(0);
 		await stop();
 	});
 

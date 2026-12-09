@@ -918,6 +918,8 @@ export const track_downloads_table = pgTable('track_downloads_table', {
 	user_id: uuid().notNull().references(() => users_table.id, { onDelete: 'cascade' }),
 	track_id: uuid().notNull().references(() => tracks_table.id, { onDelete: 'cascade' }),
 	downloaded_at: timestamptz().notNull(),
+	/** Non-null after a permanent upload refusal (413/415/422) so this device isn't asked again until re-downloaded. */
+	upload_error: varchar({ length: 32 }),
 	...timestamps
 }, table => [
 	primaryKey({ columns: [table.session_family_id, table.track_id] }),
@@ -1142,6 +1144,10 @@ export const artist_release_checks_table = pgTable('artist_release_checks_table'
 	requested_at: timestamptz(),
 	checked_at: timestamptz(),
 	checked_by: uuid().references(() => users_table.id, { onDelete: 'set null' }),
+	/** Failed server checks back off so one broken artist cannot pin itself to the front of `due_applemusic_artists`. */
+	attempts: integer().notNull().default(0),
+	retry_after: timestamptz(),
+	last_error: varchar({ length: 500 }),
 	...timestamps
 }, table => [primaryKey({ columns: [table.artist_id, table.service] })]);
 

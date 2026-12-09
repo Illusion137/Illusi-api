@@ -102,4 +102,24 @@ describe('add_review_item', () => {
 		await add_review_item(ex as never, report);
 		expect((arg(calls[1], 'set') as { proposed_values: unknown[] }).proposed_values).toHaveLength(1);
 	});
+
+	it('converts Date values to ISO strings so jsonb columns accept release_date conflicts', async () => {
+		const current = new Date('2026-12-01T00:00:00.000Z');
+		const proposed = new Date('2026-12-02T00:00:00.000Z');
+		const { ex, calls, arg } = make_ex([[], [{ id: 12 }]]);
+		expect(await add_review_item(ex as never, {
+			kind: 'FIELD_CONFLICT',
+			entity_table: 'albums_table',
+			entity_id: 'a1',
+			field: 'release_date',
+			current_value: current,
+			proposed_value: proposed,
+			details: { seen_at: proposed }
+		})).toBe(12);
+		expect(arg(calls[1], 'values')).toMatchObject({
+			current_value: '2026-12-01T00:00:00.000Z',
+			proposed_values: [{ value: '2026-12-02T00:00:00.000Z' }],
+			details: { seen_at: '2026-12-02T00:00:00.000Z' }
+		});
+	});
 });

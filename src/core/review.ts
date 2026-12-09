@@ -27,7 +27,21 @@ export interface ReviewReport {
 	details?: unknown;
 }
 
-const stable = (v: unknown) => JSON.stringify(v ?? null);
+/** Converts Dates recursively to ISO strings so node-postgres/Drizzle never sends raw Dates into `jsonb` columns. */
+export function to_jsonb(value: unknown): unknown {
+	if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString();
+	if (Array.isArray(value)) return value.map(to_jsonb);
+	if (value && typeof value === 'object') {
+		const out: Record<string, unknown> = {};
+		for (const [k, v] of Object.entries(value)) {
+			if (v !== undefined) out[k] = to_jsonb(v);
+		}
+		return out;
+	}
+	return value;
+}
+
+const stable = (v: unknown) => JSON.stringify(to_jsonb(v) ?? null);
 
 /**
  * Adds or bumps a review item. One OPEN row per (kind, entity, field); each distinct
@@ -43,7 +57,13 @@ export async function add_review_item(tx: Tx, report: ReviewReport): Promise<num
 		.where(and(eq(review_items_table.dedupe_key, dedupe_key), eq(review_items_table.status, 'OPEN')))
 		.for('update');
 
-	const entry: ProposedValue = { value: report.proposed_value ?? null, source_user_ids: user ? [user] : [], occurrences: 1, plan: report.plan, evidence: report.evidence };
+	const proposed_value = to_jsonb(report.proposed_value ?? null);
+	const current_value = report.current_value === undefined ? undefined : to_jsonb(report.current_value ?? null);
+	const details = report.details === undefined ? undefined : to_jsonb(report.details ?? null);
+	const plan = report.plan === undefined ? undefined : to_jsonb(report.plan);
+	const evidence = report.evidence === undefined ? undefined : to_jsonb(report.evidence);
+
+	const entry: ProposedValue = { value: proposed_value, source_user_ids: user ? [user] : [], occurrences: 1, ...(plan !== undefined ? { plan } : {}), ...(evidence !== undefined ? { evidence } : {}) };
 
 	if (!existing) {
 		const [row] = await tx.insert(review_items_table).values({
@@ -51,11 +71,11 @@ export async function add_review_item(tx: Tx, report: ReviewReport): Promise<num
 			entity_table: report.entity_table,
 			entity_id: report.entity_id,
 			field,
-			current_value: report.current_value ?? null,
+			current_value: current_value ?? null,
 			proposed_values: [entry],
 			source_user_ids: user ? [user] : [],
 			occurrences: 1,
-			details: report.details ?? null,
+			details: details ?? null,
 			dedupe_key
 		}).onConflictDoNothing().returning({ id: review_items_table.id });
 		if (row) return row.id;
@@ -67,8 +87,8 @@ export async function add_review_item(tx: Tx, report: ReviewReport): Promise<num
 	if (match) {
 		match.occurrences += 1;
 		if (user && !match.source_user_ids.includes(user)) match.source_user_ids.push(user);
-		if (report.plan !== undefined) match.plan = report.plan;
-		if (report.evidence !== undefined) match.evidence = report.evidence;
+		if (plan !== undefined) match.plan = plan;
+		if (evidence !== undefined) match.evidence = evidence;
 	} else {
 		proposals.push(entry);
 	}
@@ -77,8 +97,8 @@ export async function add_review_item(tx: Tx, report: ReviewReport): Promise<num
 		proposed_values: proposals,
 		source_user_ids: users,
 		occurrences: existing.occurrences + 1,
-		current_value: report.current_value === undefined ? existing.current_value : report.current_value,
-		details: report.details === undefined ? existing.details : report.details
+		current_value: current_value === undefined ? existing.current_value : current_value,
+		details: details === undefined ? existing.details : details
 	}).where(eq(review_items_table.id, existing.id));
 	return existing.id;
 }

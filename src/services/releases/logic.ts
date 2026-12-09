@@ -54,6 +54,9 @@ export interface CheckCandidate {
 	service_artist_id: string;
 	requested_at: Date | null;
 	checked_at: Date | null;
+	/** Listener engagement for prioritizing favorites before one-off compilation features. */
+	plays?: number;
+	track_count?: number;
 }
 
 /** A check is due when it was never done (or is stale) and wasn't just handed out to someone. */
@@ -66,13 +69,21 @@ export function is_check_due(c: Pick<CheckCandidate, 'requested_at' | 'checked_a
 const staleness = (c: CheckCandidate) => c.checked_at?.getTime() ?? -Infinity;
 
 /**
- * Picks at most `limit` due checks, taking turns between services so one service with many artists
- * can't crowd out the others. Within a service, never-checked artists go first, then the stalest.
+ * Picks at most `limit` due checks, taking turns between services (client-only services ahead of Apple Music, which
+ * the server already checks itself). Within a service: never-checked first, then most played / collected, then stalest.
  */
 export function pick_checks(candidates: readonly CheckCandidate[], services: readonly ReleaseService[], now: Date, policy: CheckPolicy, limit: number): CheckCandidate[] {
-	const queues = services.map(service => candidates
+	const ordered_services = [
+		...services.filter(s => s !== 'applemusic'),
+		...services.filter(s => s === 'applemusic')
+	];
+	const queues = ordered_services.map(service => candidates
 		.filter(c => c.service === service && is_check_due(c, now, policy))
-		.sort((a, b) => staleness(a) - staleness(b)));
+		.sort((a, b) =>
+			Number(a.checked_at != null) - Number(b.checked_at != null)
+			|| (b.plays ?? 0) - (a.plays ?? 0)
+			|| (b.track_count ?? 0) - (a.track_count ?? 0)
+			|| staleness(a) - staleness(b)));
 	const picked: CheckCandidate[] = [];
 	for (let round = 0; picked.length < limit; round++) {
 		let any = false;

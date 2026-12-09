@@ -64,29 +64,56 @@ async function with_slot<T>(task: () => Promise<T>): Promise<T> {
 	}
 }
 
-/** Codec of the first audio stream, or null when ffprobe finds none. */
-async function audio_codec(input: string): Promise<string | null> {
-	const out = await run('ffprobe', ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name', '-of', 'default=nw=1:nk=1', input], config.MEDIA_TRANSCODE_TIMEOUT_MS);
-	return out.trim() || null;
+interface AudioInfo {
+	codec: string | null;
+	duration_s: number | null;
+}
+
+/** Codec of the first audio stream (or null if none) and container duration in seconds, via one ffprobe call. */
+async function audio_info(input: string): Promise<AudioInfo> {
+	const out = await run('ffprobe', [
+		'-v', 'error', '-select_streams', 'a:0',
+		'-show_entries', 'stream=codec_name:format=duration',
+		'-of', 'json', input
+	], config.MEDIA_TRANSCODE_TIMEOUT_MS);
+	const parsed = JSON.parse(out) as { streams?: { codec_name?: string }[]; format?: { duration?: string } };
+	const codec = parsed.streams?.[0]?.codec_name?.trim() || null;
+	const duration = parsed.format?.duration === undefined ? NaN : Number(parsed.format.duration);
+	return { codec, duration_s: Number.isFinite(duration) && duration > 0 ? duration : null };
 }
 
 /**
- * Converts an upload to AAC in an `.m4a` container next to it and returns the new path. AAC input is remuxed
- * without re-encoding (a second lossy pass only loses quality); everything else is encoded at MEDIA_AAC_BITRATE.
- * Cover art and other non-audio streams are dropped, and the index is moved to the front so ranged playback can
- * start before the whole file is fetched. Undecodable input is a 422; the caller owns the input file.
+ * Picks an AAC bitrate (in kbps) for oversized/compressible uploads that stays at or below the configured compressed
+ * bitrate while fitting under `max_bytes` (with container headroom) on multi-hour tracks.
  */
-export async function transcode_to_m4a(input: string, out_dir: string): Promise<string> {
+export function compressed_bitrate_kbps(duration_s: number | null, max_bytes: number, configured_kbps: number): number {
+	if (duration_s === null || !Number.isFinite(duration_s) || duration_s <= 0) return configured_kbps;
+	// Leave 10% headroom for MP4 framing/faststart tables so the final file stays strictly <= max_bytes.
+	const max_fit = Math.floor((max_bytes * 8 * 0.9) / duration_s / 1000);
+	return Math.max(32, Math.min(configured_kbps, max_fit));
+}
+
+/**
+ * Converts an upload to audio-only AAC in an `.m4a` container next to it and returns the new path. Normal-sized AAC
+ * input (`compress = false`) is remuxed without re-encoding; other audio or oversized uploads (`compress = true`) are
+ * encoded to AAC, stripping all video/cover/subtitle streams, with `+faststart` for ranged streaming. Undecodable
+ * input is a 422; the caller owns the input file.
+ */
+export async function transcode_to_m4a(input: string, out_dir: string, compress = false): Promise<string> {
 	const output = path.join(out_dir, `${randomUUID()}.m4a.part`);
 	try {
 		await with_slot(async () => {
-			const codec = await audio_codec(input);
-			if (codec === null) throw new HttpError(422, 'no audio stream found');
-			const encode = codec === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', config.MEDIA_AAC_BITRATE];
+			const info = await audio_info(input);
+			if (info.codec === null) throw new HttpError(422, 'no audio stream found');
+			const configured_compressed = Number.parseInt(config.MEDIA_COMPRESSED_AAC_BITRATE, 10) || 128;
+			const bitrate = compress
+				? `${compressed_bitrate_kbps(info.duration_s, config.MEDIA_MAX_BYTES, configured_compressed)}k`
+				: config.MEDIA_AAC_BITRATE;
+			const encode = !compress && info.codec === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', bitrate];
 			await run('ffmpeg', [
 				'-nostdin', '-hide_banner', '-loglevel', 'error',
 				'-i', input,
-				'-map', '0:a:0', ...encode,
+				'-map', '0:a:0', '-vn', '-sn', '-dn', ...encode,
 				'-movflags', '+faststart', '-f', 'mp4', output
 			], config.MEDIA_TRANSCODE_TIMEOUT_MS);
 		});

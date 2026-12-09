@@ -1,4 +1,4 @@
-import { and, getColumns, inArray, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, eq, getColumns, inArray, ne, notInArray, or, sql } from 'drizzle-orm';
 import type { Column, SQL } from 'drizzle-orm';
 import { config } from '../../config';
 import { db } from '../../db';
@@ -209,18 +209,7 @@ async function enrich_linked(tx: Tx, batch: Batch, user_id: string, prov: Proven
 			.from(service_ids_table).where(inArray(service_ids_table.soundcloud_id, part));
 		for (const r of rows) if (r.soundcloud_id != null) links.set(r.soundcloud_id, r.illusi_id);
 	}
-	if (links.size === 0) return;
-	const illusi_ids = [...new Set(links.values())];
-	const ids_in = async (table: typeof tracks_table | typeof albums_table | typeof artists_table) => {
-		const out = new Set<string>();
-		for (const part of chunks(illusi_ids)) {
-			for (const r of await tx.select({ id: table.id }).from(table).where(inArray(table.id, part))) out.add(r.id);
-		}
-		return out;
-	};
-	const [tracks, albums, artists] = [await ids_in(tracks_table), await ids_in(albums_table), await ids_in(artists_table)];
 	const ctx = { source: 'soundcloud', user_id, events };
-
 	const apply = async (illusi_id: string, ids: Record<string, string | null>, artwork: string | null | undefined) => {
 		const result = await enrich_service_ids(tx, illusi_id, ids, ctx);
 		prov.touch('service_ids_table', illusi_id, result.filled);
@@ -228,18 +217,45 @@ async function enrich_linked(tx: Tx, batch: Batch, user_id: string, prov: Proven
 		if (thumbs.length > 0) await upsert_thumbnails(tx, illusi_id, thumbs);
 	};
 
-	for (const [id, entry] of batch.tracks) {
-		const illusi_id = links.get(id);
-		if (illusi_id && tracks.has(illusi_id)) await apply(illusi_id, { soundcloud_permalink: entry.permalink_url, isrc: entry.row.isrc ?? null }, entry.row.artwork_url);
+	if (links.size > 0) {
+		const illusi_ids = [...new Set(links.values())];
+		const ids_in = async (table: typeof tracks_table | typeof albums_table | typeof artists_table) => {
+			const out = new Set<string>();
+			for (const part of chunks(illusi_ids)) {
+				for (const r of await tx.select({ id: table.id }).from(table).where(inArray(table.id, part))) out.add(r.id);
+			}
+			return out;
+		};
+		const [tracks, albums, artists] = [await ids_in(tracks_table), await ids_in(albums_table), await ids_in(artists_table)];
+
+		for (const [id, entry] of batch.tracks) {
+			const illusi_id = links.get(id);
+			if (illusi_id && tracks.has(illusi_id)) await apply(illusi_id, { soundcloud_permalink: entry.permalink_url, isrc: entry.row.isrc ?? null }, entry.row.artwork_url);
+		}
+		for (const [id, entry] of batch.playlists) {
+			const illusi_id = links.get(id);
+			if (illusi_id && albums.has(illusi_id)) await apply(illusi_id, { soundcloud_permalink: entry.permalink_url }, entry.row.artwork_url);
+		}
+		for (const [id, row] of batch.users) {
+			const illusi_id = links.get(id);
+			// A user's permalink_url is a single path segment, which isn't a valid `soundcloud_permalink`.
+			if (illusi_id && artists.has(illusi_id)) await apply(illusi_id, {}, row.avatar_url);
+		}
 	}
-	for (const [id, entry] of batch.playlists) {
-		const illusi_id = links.get(id);
-		if (illusi_id && albums.has(illusi_id)) await apply(illusi_id, { soundcloud_permalink: entry.permalink_url }, entry.row.artwork_url);
-	}
-	for (const [id, row] of batch.users) {
-		const illusi_id = links.get(id);
-		// A user's permalink_url is a single path segment, which isn't a valid `soundcloud_permalink`.
-		if (illusi_id && artists.has(illusi_id)) await apply(illusi_id, {}, row.avatar_url);
+	// Also fill numeric `soundcloud_id` on artists already linked by `soundcloud_permalink` (e.g. from Genius/sync).
+	const unlinked_permalinks = [...new Set([...batch.users.values()].map(u => u.permalink?.toLowerCase()).filter((p): p is string => !!p))];
+	if (unlinked_permalinks.length > 0) {
+		const user_by_permalink = new Map([...batch.users.values()].flatMap(u => (u.permalink ? [[u.permalink.toLowerCase(), u] as const] : [])));
+		for (const part of chunks(unlinked_permalinks)) {
+			const matches = await tx.select({ illusi_id: service_ids_table.illusi_id, permalink: service_ids_table.soundcloud_permalink })
+				.from(service_ids_table)
+				.innerJoin(artists_table, eq(artists_table.id, service_ids_table.illusi_id))
+				.where(and(sql`${service_ids_table.soundcloud_id} is null`, inArray(sql`lower(${service_ids_table.soundcloud_permalink})`, part)));
+			for (const m of matches) {
+				const sc_user = m.permalink ? user_by_permalink.get(m.permalink.toLowerCase()) : undefined;
+				if (sc_user) await apply(m.illusi_id, { soundcloud_id: String(sc_user.id) }, sc_user.avatar_url);
+			}
+		}
 	}
 }
 

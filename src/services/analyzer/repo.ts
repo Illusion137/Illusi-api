@@ -130,8 +130,7 @@ export async function track_priorities(track_ids: readonly string[]): Promise<Ma
 }
 
 /**
- * Track ids whose newest media file has no vocals result and no failure blocking it (`source_eligible` rules), among
- * tracks without word-synced lyrics.
+ * Track ids whose newest media file has no vocals result and no failure blocking it (`source_eligible` rules).
  */
 export async function eligible_vocals_track_ids(): Promise<string[]> {
 	const rows = await db.execute<{ track_id: string }>(sql`
@@ -142,16 +141,14 @@ export async function eligible_vocals_track_ids(): Promise<string[]> {
 		where (v.track_id is null
 			or v.resource_id <> lm.resource_id
 			or (v.status = 'ERROR' and (v.retry_after is null or v.retry_after <= now()))
-			or (v.status = 'DONE' and (v.beats is null or v.words is null)))
-		and ${lacks_word_synced_lyrics(sql`lm.track_id`)}`, 'objects');
+			or (v.status = 'DONE' and (v.beats is null or v.words is null)))`, 'objects');
 	return rows.map(r => r.track_id);
 }
 
 export interface VocalsTarget { resource_id: string; prior: LookupRow | null }
 
-/** The media file a vocals job should analyze right now, or null (no media / lyrics synced or missing / already done / blocked). */
+/** The media file a vocals job should analyze right now, or null (no media / already done / blocked). */
 export async function resolve_vocals_target(track_id: string): Promise<VocalsTarget | null> {
-	if (!(await lacks_word_synced_lyrics_now(track_id))) return null;
 	const [media] = await db.select({ resource_id: media_table.resource_id }).from(media_table)
 		.where(eq(media_table.track_id, track_id)).orderBy(asc(media_table.created_at), asc(media_table.id)).limit(1);
 	if (!media) return null;

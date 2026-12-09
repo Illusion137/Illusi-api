@@ -63,6 +63,30 @@ describe('new releases (§15)', () => {
 		expect(after.body.albums.map((a: { name: string }) => a.name)).toContain(fresh);
 	});
 
+	it('resolves SoundCloud artists via permalink and hands out release checks on POST /sync/pull', async () => {
+		const fan = await create_user('sc-pull-releases');
+		const sc_id = 730_000_000 + Math.floor(Math.random() * 1_000_000);
+		const permalink = unique('sc-rel-artist');
+		await api('POST', '/ingest/soundcloud', {
+			token: fan.access_token,
+			body: { items: [{ kind: 'user', id: sc_id, permalink, username: 'SC Artist', last_modified: new Date().toISOString() }] }
+		});
+		const created = await contribute(fan, {
+			artists: [{ ref: 'ar', name: 'SC Artist', service_ids: { soundcloud_permalink: permalink, spotify_id: unique('sp') } }],
+			tracks: [{ ref: 'tr', title: unique('SC Artist Track'), duration_ms: 120_000 }],
+			relations: { tracks_artists: [{ track_ref: 'tr', artist_ref: 'ar' }] }
+		});
+		const artist_id = created.body.refs.ar as string;
+		await add_to_library(fan, [created.body.refs.tr]);
+
+		const pull = await api('POST', '/sync/pull', { token: fan.access_token, body: { services: ['soundcloud', 'spotify'] } });
+		expect(pull.status).toBe(200);
+		expect(pull.body.actions).toEqual(expect.arrayContaining([
+			expect.objectContaining({ type: 'FETCH_NEW_RELEASES', service: 'soundcloud', artist_id, service_artist_id: String(sc_id) }),
+			expect.objectContaining({ type: 'FETCH_NEW_RELEASES', service: 'spotify', artist_id })
+		]));
+	});
+
 	it('includes SoundCloud uploads from uploaders followed through the library', async () => {
 		const fan = await create_user('sc-releases');
 		const base = 720_000_000 + Math.floor(Math.random() * 1_000_000) * 10;

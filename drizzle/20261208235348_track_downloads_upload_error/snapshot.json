@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "b61218e1-d09e-4810-9387-24da76a362fd",
+  "prevIds": [
+    "aa926d4a-7505-40db-83b6-201ca8710920"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "track_downloads_table",
+        "upload_error"
+      ],
+      "writes": [
+        "s|col|public.track_downloads_table.upload_error",
+        "n|col|public.track_downloads_table.upload_error",
+        "e|col|public.track_downloads_table.upload_error"
+      ],
+      "reads": [
+        "n|tbl|public.track_downloads_table",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "track_downloads_table",
+        "name": "upload_error",
+        "type": "varchar(32)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

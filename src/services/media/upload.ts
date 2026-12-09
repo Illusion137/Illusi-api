@@ -8,8 +8,11 @@ import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Request } from 'express';
 import { HttpError } from '../../core/http';
+import { logger } from '../../core/log';
 import type { AudioKind } from './sniff';
 import { sniff_audio, SNIFF_BYTES } from './sniff';
+
+const log = logger('media');
 
 export interface ReceivedUpload {
 	temp_path: string;
@@ -51,7 +54,10 @@ class SniffHash extends Transform {
 		const head = Buffer.concat(this.head);
 		this.head = [];
 		this.kind = sniff_audio(head);
-		if (this.kind === null) return new HttpError(415, 'unsupported media type: not a recognized audio file');
+		if (this.kind === null) {
+			log.warn('unsupported media upload magic', { head_bytes: head.length, magic: head.subarray(0, 16).toString('hex') });
+			return new HttpError(415, 'unsupported media type: not a recognized audio file');
+		}
 		this.push(head);
 		return null;
 	}

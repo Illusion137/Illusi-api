@@ -20,6 +20,8 @@ import ipaddress
 import json
 import logging
 import os
+import select
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -37,6 +39,18 @@ class State:
         self.analyzer = None
         self.error: Optional[str] = None
         self.roots = parse_roots(os.environ.get("ANALYZER_PATH_ROOTS"))
+        self.lock = threading.Lock()
+
+
+def _client_disconnected(conn: object) -> bool:
+    """True when the peer closed its connection (e.g. timed out while waiting on `state.lock`)."""
+    if not isinstance(conn, socket.socket):
+        return False
+    try:
+        readable, _, _ = select.select([conn], [], [], 0)
+        return bool(readable) and conn.recv(1, socket.MSG_PEEK) == b""
+    except OSError:
+        return True
 
 
 def make_handler(state: State):
@@ -48,11 +62,14 @@ def make_handler(state: State):
 
         def _send(self, status: int, body: dict) -> None:
             data = json.dumps(body).encode()
-            self.send_response(status)
-            self.send_header("content-type", "application/json")
-            self.send_header("content-length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.send_response(status)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError):
+                log.warning("client disconnected before response (%s %s)", self.command, self.path)
 
         def do_GET(self) -> None:
             if self.path != "/health":
@@ -78,8 +95,12 @@ def make_handler(state: State):
                 return self._send(503, {"error": "models not loaded"})
             started = time.monotonic()
             try:
-                path = validate_path(body, state.roots)
-                result = getattr(state.analyzer, self.path[1:])(path)
+                with state.lock:
+                    if _client_disconnected(self.connection):
+                        log.info("%s aborted while waiting (%s)", self.path[1:], body.get("path"))
+                        return
+                    path = validate_path(body, state.roots)
+                    result = getattr(state.analyzer, self.path[1:])(path)
             except BadRequest as e:
                 return self._send(400, {"error": str(e)})
             except DecodeError as e:

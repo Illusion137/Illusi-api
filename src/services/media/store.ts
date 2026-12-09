@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, notExists, or, sql } from 'drizzle-orm';
+import type { SQL } from 'drizzle-orm';
 import { decodeJwt } from 'jose';
 import { config } from '../../config';
 import { db } from '../../db';
@@ -117,21 +118,55 @@ export async function user_can_access_tracks(ex: Executor, user_id: string, trac
 	return playlist !== undefined;
 }
 
-/** The library row's track is downloaded on this device. */
-function downloaded_on(ex: Executor, session_family_id: string) {
-	return exists(ex.select({ one: sql`1` }).from(track_downloads_table).where(and(
-		eq(track_downloads_table.session_family_id, session_family_id),
-		eq(track_downloads_table.track_id, user_tracks_table.track_id)
-	)));
+/** The library row's track is downloaded on this device and hasn't permanently failed to upload. */
+/** The download hasn't permanently failed to upload and has no stored media yet. */
+function pending_download_where(ex: Executor, user: Pick<AuthUser, 'id' | 'sid'>, extra?: SQL) {
+	return and(
+		eq(track_downloads_table.user_id, user.id),
+		eq(track_downloads_table.session_family_id, user.sid),
+		isNull(track_downloads_table.upload_error),
+		notExists(ex.select({ one: media_table.id }).from(media_table).where(eq(media_table.track_id, track_downloads_table.track_id))),
+		extra
+	);
+}
+
+/** Shared query for every pending upload tier over tracks downloaded on this device (`user.sid`). */
+async function query_upload_track_ids(ex: Executor, user: Pick<AuthUser, 'id' | 'sid'>, limit: number, extra?: SQL, after?: string): Promise<string[]> {
+	const rows = await ex.select({ track_id: track_downloads_table.track_id }).from(track_downloads_table)
+		.where(and(
+			pending_download_where(ex, user, extra),
+			after === undefined ? undefined : gt(track_downloads_table.track_id, after)
+		))
+		.orderBy(asc(track_downloads_table.track_id))
+		.limit(limit);
+	return rows.map(r => r.track_id);
+}
+
+export type UploadErrorReason = 'too_large' | 'unsupported_type' | 'undecodable';
+
+/**
+ * Records a permanent upload refusal (413 file too large, 415 unsupported type, 422 undecodable) for this device's
+ * download row so `pending_upload_actions` stops asking it for the same bad file until it is re-downloaded.
+ */
+export async function mark_upload_error(user_id: string, session_family_id: string, track_ids: readonly string[], reason: UploadErrorReason): Promise<void> {
+	const ids = [...new Set(track_ids)];
+	if (ids.length === 0) return;
+	await db.update(track_downloads_table)
+		.set({ upload_error: reason, modified_at: new Date() })
+		.where(and(
+			eq(track_downloads_table.user_id, user_id),
+			eq(track_downloads_table.session_family_id, session_family_id),
+			inArray(track_downloads_table.track_id, ids)
+		));
 }
 
 /**
  * The track has lyrics, none of them word or syllable synced: vocal detection can help sync them. Correlated on
- * `user_tracks_table.track_id`.
+ * `track_downloads_table.track_id`.
  */
 function lacks_word_synced_lyrics(ex: Executor) {
 	const lyrics = (word_synced: boolean) => ex.select({ one: sql`1` }).from(track_lyrics_table).where(and(
-		eq(track_lyrics_table.track_id, user_tracks_table.track_id),
+		eq(track_lyrics_table.track_id, track_downloads_table.track_id),
 		word_synced ? inArray(track_lyrics_table.sync_type, ['WORD', 'SYLLABLE']) : undefined
 	));
 	return and(exists(lyrics(false)), notExists(lyrics(true)));
@@ -139,12 +174,12 @@ function lacks_word_synced_lyrics(ex: Executor) {
 
 /**
  * The track is on SoundCloud and no other streaming service. SoundCloud uploads are taken down without warning, which
- * would leave the device's file the only copy. Correlated on `user_tracks_table.track_id`.
+ * would leave the device's file the only copy. Correlated on `track_downloads_table.track_id`.
  */
 function only_on_soundcloud(ex: Executor) {
 	const ids = service_ids_table;
 	return exists(ex.select({ one: sql`1` }).from(ids).where(and(
-		eq(ids.illusi_id, user_tracks_table.track_id),
+		eq(ids.illusi_id, track_downloads_table.track_id),
 		or(isNotNull(ids.soundcloud_id), isNotNull(ids.soundcloud_permalink)),
 		...[ids.youtube_id, ids.spotify_id, ids.amazonmusic_id, ids.applemusic_id, ids.bandlab_id, ids.audiomack_id, ids.deezer_id,
 			ids.pandora_id, ids.tidal_id].map(c => isNull(c))
@@ -153,20 +188,11 @@ function only_on_soundcloud(ex: Executor) {
 
 /**
  * Track ids that need an UPLOAD_MEDIA request for this device (`user.sid`): every track downloaded on it without
- * media. Ordered by id for cursor paging; `pending_upload_actions` orders them by how badly each copy is wanted.
+ * media (including playlist-only downloads). Ordered by id for cursor paging; `pending_upload_actions` orders them by
+ * how badly each copy is wanted.
  */
-export async function pending_upload_track_ids(ex: Executor, user: Pick<AuthUser, 'id' | 'sid'>, limit: number, after?: string): Promise<string[]> {
-	const rows = await ex.select({ track_id: user_tracks_table.track_id }).from(user_tracks_table)
-		.where(and(
-			eq(user_tracks_table.user_id, user.id),
-			eq(user_tracks_table.deleted, false),
-			downloaded_on(ex, user.sid),
-			after === undefined ? undefined : gt(user_tracks_table.track_id, after),
-			notExists(ex.select({ one: media_table.id }).from(media_table).where(eq(media_table.track_id, user_tracks_table.track_id)))
-		))
-		.orderBy(asc(user_tracks_table.track_id))
-		.limit(limit);
-	return rows.map(r => r.track_id);
+export function pending_upload_track_ids(ex: Executor, user: Pick<AuthUser, 'id' | 'sid'>, limit: number, after?: string): Promise<string[]> {
+	return query_upload_track_ids(ex, user, limit, undefined, after);
 }
 
 /**
@@ -174,16 +200,10 @@ export async function pending_upload_track_ids(ex: Executor, user: Pick<AuthUser
  * track is asked, on each device that has it, without waiting on research: the device's file plays now.
  */
 export async function backpacked_upload_track_ids(ex: Executor, user: Pick<AuthUser, 'id' | 'sid'>, limit: number): Promise<string[]> {
-	const rows = await ex.select({ track_id: user_tracks_table.track_id }).from(user_tracks_table)
-		.innerJoin(tracks_table, eq(tracks_table.id, user_tracks_table.track_id))
-		.where(and(
-			eq(user_tracks_table.user_id, user.id),
-			eq(user_tracks_table.deleted, false),
-			downloaded_on(ex, user.sid),
-			eq(tracks_table.backpacked, true),
-			notExists(ex.select({ one: media_table.id }).from(media_table).where(eq(media_table.track_id, user_tracks_table.track_id)))
-		))
-		.orderBy(asc(tracks_table.backpacked_at), asc(user_tracks_table.track_id))
+	const rows = await ex.select({ track_id: track_downloads_table.track_id }).from(track_downloads_table)
+		.innerJoin(tracks_table, eq(tracks_table.id, track_downloads_table.track_id))
+		.where(pending_download_where(ex, user, eq(tracks_table.backpacked, true)))
+		.orderBy(asc(tracks_table.backpacked_at), asc(track_downloads_table.track_id))
 		.limit(limit);
 	return rows.map(r => r.track_id);
 }
@@ -193,46 +213,20 @@ export async function backpacked_upload_track_ids(ex: Executor, user: Pick<AuthU
  * go ahead of tracks wanted only for lyrics syncing.
  */
 export async function imported_upload_track_ids(ex: Executor, user: Pick<AuthUser, 'id' | 'sid'>, limit: number): Promise<string[]> {
-	const rows = await ex.select({ track_id: user_tracks_table.track_id }).from(user_tracks_table)
-		.innerJoin(tracks_table, eq(tracks_table.id, user_tracks_table.track_id))
-		.where(and(
-			eq(user_tracks_table.user_id, user.id),
-			eq(user_tracks_table.deleted, false),
-			downloaded_on(ex, user.sid),
-			eq(tracks_table.imported, true),
-			notExists(ex.select({ one: media_table.id }).from(media_table).where(eq(media_table.track_id, user_tracks_table.track_id)))
-		))
-		.orderBy(asc(user_tracks_table.track_id))
+	const rows = await ex.select({ track_id: track_downloads_table.track_id }).from(track_downloads_table)
+		.innerJoin(tracks_table, eq(tracks_table.id, track_downloads_table.track_id))
+		.where(pending_download_where(ex, user, eq(tracks_table.imported, true)))
+		.orderBy(asc(track_downloads_table.track_id))
 		.limit(limit);
 	return rows.map(r => r.track_id);
 }
 
 /** Like `pending_upload_track_ids`, limited to tracks only on SoundCloud: the next takedown may leave the device's file the only copy. */
-export async function soundcloud_upload_track_ids(ex: Executor, user: Pick<AuthUser, 'id' | 'sid'>, limit: number): Promise<string[]> {
-	const rows = await ex.select({ track_id: user_tracks_table.track_id }).from(user_tracks_table)
-		.where(and(
-			eq(user_tracks_table.user_id, user.id),
-			eq(user_tracks_table.deleted, false),
-			downloaded_on(ex, user.sid),
-			only_on_soundcloud(ex),
-			notExists(ex.select({ one: media_table.id }).from(media_table).where(eq(media_table.track_id, user_tracks_table.track_id)))
-		))
-		.orderBy(asc(user_tracks_table.track_id))
-		.limit(limit);
-	return rows.map(r => r.track_id);
+export function soundcloud_upload_track_ids(ex: Executor, user: Pick<AuthUser, 'id' | 'sid'>, limit: number): Promise<string[]> {
+	return query_upload_track_ids(ex, user, limit, only_on_soundcloud(ex));
 }
 
 /** Like `pending_upload_track_ids`, limited to tracks whose lyrics aren't word synced: vocal detection can help sync them. */
-export async function lyrics_upload_track_ids(ex: Executor, user: Pick<AuthUser, 'id' | 'sid'>, limit: number): Promise<string[]> {
-	const rows = await ex.select({ track_id: user_tracks_table.track_id }).from(user_tracks_table)
-		.where(and(
-			eq(user_tracks_table.user_id, user.id),
-			eq(user_tracks_table.deleted, false),
-			downloaded_on(ex, user.sid),
-			lacks_word_synced_lyrics(ex),
-			notExists(ex.select({ one: media_table.id }).from(media_table).where(eq(media_table.track_id, user_tracks_table.track_id)))
-		))
-		.orderBy(asc(user_tracks_table.track_id))
-		.limit(limit);
-	return rows.map(r => r.track_id);
+export function lyrics_upload_track_ids(ex: Executor, user: Pick<AuthUser, 'id' | 'sid'>, limit: number): Promise<string[]> {
+	return query_upload_track_ids(ex, user, limit, lacks_word_synced_lyrics(ex));
 }

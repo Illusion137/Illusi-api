@@ -48,6 +48,21 @@ describe('check scheduling', () => {
 		expect(picked).toEqual(['s2', 'd1', 's3', 's1']);
 		expect(pick_checks(candidates, ['soundcloud'], now, policy, 4)).toEqual([]);
 	});
+
+	it('prioritizes favorite artists and puts client-only services ahead of applemusic', () => {
+		const c = (artist_id: string, service: CheckCandidate['service'], checked_at: Date | null, plays = 0, track_count = 0): CheckCandidate => ({
+			artist_id, service, service_artist_id: artist_id, requested_at: null, checked_at, plays, track_count
+		});
+		const candidates = [
+			c('am1', 'applemusic', null, 999, 10),
+			c('minor', 'spotify', null, 1, 1),
+			c('fav', 'spotify', null, 50, 5),
+			c('stale_fav', 'spotify', hours(15), 200, 10),
+			c('stale_other', 'spotify', hours(40), 2, 1)
+		];
+		const picked = pick_checks(candidates, ['applemusic', 'spotify'], now, policy, 4).map(p => `${p.service}:${p.artist_id}`);
+		expect(picked).toEqual(['spotify:fav', 'applemusic:am1', 'spotify:minor', 'spotify:stale_fav']);
+	});
 });
 
 describe('scope_graph', () => {

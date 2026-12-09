@@ -126,4 +126,52 @@ describe('server release checks on Apple Music', () => {
 		expect(calls.artist_albums).toBe(0);
 		expect(await query(`select 1 from artist_release_checks_table where artist_id = $1 and service = 'applemusic'`, [artist_id])).toHaveLength(1);
 	});
+
+	it('stores a review item without 22P02 when an existing album has a conflicting release_date', async () => {
+		const name = unique('Conflict Date Artist');
+		const { user, artist_id, am_artist } = await library_artist(name);
+		const col_id = am_artist + 30;
+		const existing = await contribute(user, {
+			artists: [{ ref: 'ar', name }],
+			albums: [{ ref: 'al', name: `${name} Album`, artist_ref: artist_id, album_type: 'ALBUM', release_date: days(-5), service_ids: { applemusic_id: String(col_id) } }]
+		});
+		expect(existing.status).toBe(200);
+		const album_id = existing.body.refs.al as string;
+		await query(`delete from service_ids_table where illusi_id = $1`, [album_id]);
+
+		const { lookups } = fake_itunes([{
+			wrapperType: 'collection', collectionId: col_id, artistId: am_artist, artistName: name, collectionName: `${name} Album`,
+			trackCount: 1, releaseDate: days(-2), collectionExplicitness: 'notExplicit', artworkUrl100: 'https://img.test/a/100x100bb.jpg'
+		}], {
+			[col_id]: [{ wrapperType: 'track', kind: 'song', trackId: am_artist + 31, collectionId: col_id, artistId: am_artist, artistName: name, trackName: `${name} Song`, trackNumber: 1, trackTimeMillis: 180_000 }]
+		});
+		await check_artist(lookups, artist_id, String(am_artist));
+		const review = await query(`select field, current_value, proposed_values from review_items_table where entity_table = 'albums_table' and entity_id = $1 and field = 'release_date'`, [album_id]);
+		expect(review).toHaveLength(1);
+		expect(typeof review[0].current_value).toBe('string');
+	});
+
+	it('backs off a failing artist so due_applemusic_artists does not pin it to the front', async () => {
+		const { artist_id, am_artist } = await library_artist(unique('Failing Artist'));
+		const now = new Date();
+		const hour_ago = new Date(now.getTime() - 3_600_000);
+		const batch = config.NEW_RELEASES_SERVER_BATCH;
+		config.NEW_RELEASES_SERVER_BATCH = 100_000;
+		try {
+			await check_due_artists({
+				artist_albums: async (id) => {
+					if (id === am_artist) throw new Error('upstream 500');
+					return { artist: null, albums: [] };
+				},
+				album_tracks: async () => new Map()
+			}, now);
+		} finally {
+			config.NEW_RELEASES_SERVER_BATCH = batch;
+		}
+		const [row] = await query(`select attempts, retry_after, last_error from artist_release_checks_table where artist_id = $1 and service = 'applemusic'`, [artist_id]);
+		expect(row.attempts).toBe(1);
+		expect(row.last_error).toContain('upstream 500');
+		expect(new Date(row.retry_after).getTime()).toBeGreaterThan(now.getTime());
+		expect((await due_applemusic_artists(db, hour_ago, 100_000, now)).map(r => r.artist_id)).not.toContain(artist_id);
+	});
 });

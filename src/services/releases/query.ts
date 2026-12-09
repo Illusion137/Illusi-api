@@ -173,18 +173,34 @@ export async function feed_albums(ex: Executor, user_id: string, window: Release
 	}));
 }
 
-/** Library artists with an id on `service` whose check isn't fresh, oldest check first. */
+/** Library artists with an id on `service` whose check isn't fresh, favorites & never-checked first. */
 export async function check_candidates(ex: Executor, user_id: string, service: ReleaseService, cutoffs: { checked_before: Date; requested_before: Date }, limit: number): Promise<CheckCandidate[]> {
 	const column = sql.identifier(RELEASE_SERVICES[service]);
-	const rows = await ex.execute<{ artist_id: string; service_artist_id: string | number; requested_at: Date | string | null; checked_at: Date | string | null }>(sql`
-		select lib.artist_id, si.${column} as service_artist_id, c.requested_at, c.checked_at
+	const sc_join = service === 'soundcloud'
+		? sql`left join soundcloud_users_table su on si.soundcloud_id is null and si.soundcloud_permalink is not null and lower(su.permalink) = lower(si.soundcloud_permalink)`
+		: sql``;
+	const service_id_expr = service === 'soundcloud' ? sql`coalesce(si.soundcloud_id, su.id)` : sql`si.${column}`;
+	const rows = await ex.execute<{
+		artist_id: string; service_artist_id: string | number; requested_at: Date | string | null; checked_at: Date | string | null;
+		plays: number | string; track_count: number | string;
+	}>(sql`
+		select lib.artist_id, ${service_id_expr} as service_artist_id, c.requested_at, c.checked_at,
+			coalesce(eng.plays, 0) as plays, coalesce(eng.track_count, 0) as track_count
 		from (${library_artists(user_id)}) lib
 		join service_ids_table si on si.illusi_id = lib.artist_id
+		${sc_join}
 		left join artist_release_checks_table c on c.artist_id = lib.artist_id and c.service = ${service}
-		where si.${column} is not null
+		left join lateral (
+			select count(distinct ut.track_id) as track_count, count(tp.id) as plays
+			from tracks_artists_table ta
+			join user_tracks_table ut on ut.track_id = ta.track_id and ut.user_id = ${user_id} and not ut.deleted
+			left join track_plays_table tp on tp.track_id = ut.track_id and tp.user_id = ${user_id}
+			where ta.artist_id = lib.artist_id
+		) eng on true
+		where ${service_id_expr} is not null
 			and (c.checked_at is null or c.checked_at < ${cutoffs.checked_before})
 			and (c.requested_at is null or c.requested_at < ${cutoffs.requested_before})
-		order by c.checked_at asc nulls first, lib.artist_id
+		order by (c.checked_at is not null) asc, plays desc, track_count desc, c.checked_at asc nulls first, lib.artist_id
 		limit ${limit}`, 'objects');
 	const date = (v: Date | string | null) => (v == null ? null : new Date(v));
 	return rows.map(r => ({
@@ -192,7 +208,9 @@ export async function check_candidates(ex: Executor, user_id: string, service: R
 		service,
 		service_artist_id: String(r.service_artist_id),
 		requested_at: date(r.requested_at),
-		checked_at: date(r.checked_at)
+		checked_at: date(r.checked_at),
+		plays: Number(r.plays),
+		track_count: Number(r.track_count)
 	}));
 }
 
@@ -206,35 +224,71 @@ export async function mark_requested(ex: Executor, checks: readonly Pick<CheckCa
 		});
 }
 
-/** `user_id` is null when the server checked itself. */
+/** `user_id` is null when the server checked itself. Clears any prior error backoff. */
 export async function mark_checked(ex: Executor, artist_id: string, service: ReleaseService, user_id: string | null, now: Date) {
 	await ex.insert(artist_release_checks_table)
-		.values({ artist_id, service, checked_at: now, checked_by: user_id })
+		.values({ artist_id, service, checked_at: now, checked_by: user_id, attempts: 0, retry_after: null, last_error: null })
 		.onConflictDoUpdate({
 			target: [artist_release_checks_table.artist_id, artist_release_checks_table.service],
-			set: { checked_at: now, checked_by: user_id }
+			set: { checked_at: now, checked_by: user_id, attempts: 0, retry_after: null, last_error: null }
 		});
 }
 
-/** The artist's id on `service`, or null when the artist or the id doesn't exist. */
+/** Backs off a failed server release check so it doesn't stay pinned at the front of `due_applemusic_artists`. */
+export async function mark_check_failed(ex: Executor, artist_id: string, service: ReleaseService, error: string, max_backoff_ms: number, now = new Date()) {
+	const trimmed = error.slice(0, 500);
+	const base_retry = new Date(now.getTime() + Math.min(30 * 60_000, Math.max(60_000, max_backoff_ms)));
+	await ex.insert(artist_release_checks_table)
+		.values({ artist_id, service, attempts: 1, retry_after: base_retry, last_error: trimmed })
+		.onConflictDoUpdate({
+			target: [artist_release_checks_table.artist_id, artist_release_checks_table.service],
+			set: {
+				attempts: sql`${artist_release_checks_table.attempts} + 1`,
+				last_error: trimmed,
+				retry_after: sql`${now}::timestamptz + least(${Math.max(60_000, max_backoff_ms)}::double precision, 1800000.0 * power(2, ${artist_release_checks_table.attempts})) * interval '1 millisecond'`
+			}
+		});
+}
+
+/** The artist's id on `service`, resolving `soundcloud_permalink` via `soundcloud_users_table` when needed. */
 export async function artist_service_id(ex: Executor, artist_id: string, service: ReleaseService): Promise<string | number | null> {
 	const column = service_ids_table[RELEASE_SERVICES[service]];
-	const [row] = await ex.select({ value: column })
+	const [row] = await ex.select({ value: column, sc_permalink: service_ids_table.soundcloud_permalink })
 		.from(service_ids_table)
 		.where(and(eq(service_ids_table.illusi_id, artist_id), sql`exists (select 1 from artists_table where id = ${artist_id})`))
 		.limit(1);
-	return row?.value ?? null;
+	if (row?.value != null) return row.value;
+	if (service === 'soundcloud' && row?.sc_permalink) {
+		const [user] = await ex.execute<{ id: string | number }>(sql`
+			select id from soundcloud_users_table where lower(permalink) = lower(${row.sc_permalink}) limit 1`, 'objects');
+		return user?.id ?? null;
+	}
+	return null;
 }
 
-/** Artists in anyone's library with an Apple Music id whose Apple Music check is older than `checked_before`, oldest first. */
-export async function due_applemusic_artists(ex: Executor, checked_before: Date, limit: number): Promise<{ artist_id: string; applemusic_id: string }[]> {
+/**
+ * Artists in anyone's library with an Apple Music id whose check is due (and not backed off from a recent error),
+ * never-checked first, then most played / most libraries, then oldest check.
+ */
+export async function due_applemusic_artists(ex: Executor, checked_before: Date, limit: number, now = new Date()): Promise<{ artist_id: string; applemusic_id: string }[]> {
 	return ex.execute<{ artist_id: string; applemusic_id: string }>(sql`
 		select lib.artist_id, si.applemusic_id
-		from (select distinct ta.artist_id from user_tracks_table ut join tracks_artists_table ta on ta.track_id = ut.track_id where not ut.deleted) lib
+		from (
+			select ta.artist_id,
+				count(distinct ut.user_id) as users,
+				coalesce(sum(pc.plays), 0) as plays
+			from user_tracks_table ut
+			join tracks_artists_table ta on ta.track_id = ut.track_id
+			left join track_play_counts_table pc on pc.track_id = ut.track_id
+			where not ut.deleted
+			group by ta.artist_id
+		) lib
 		join service_ids_table si on si.illusi_id = lib.artist_id
 		left join artist_release_checks_table c on c.artist_id = lib.artist_id and c.service = 'applemusic'
-		where si.applemusic_id is not null and (c.checked_at is null or c.checked_at < ${checked_before})
-		order by c.checked_at asc nulls first, lib.artist_id
+		where si.applemusic_id is not null
+			and (c.checked_at is null or c.checked_at < ${checked_before})
+			and (c.retry_after is null or c.retry_after <= ${now})
+		order by (c.checked_at is not null) asc, lib.plays desc, lib.users desc, c.checked_at asc nulls first, lib.artist_id
 		limit ${limit}`, 'objects');
 }
 

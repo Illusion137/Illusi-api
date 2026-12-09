@@ -19,6 +19,13 @@ from contract import DecodeError, ModelError
 SAMPLE_RATE = 44100
 DECODE_TIMEOUT_S = float(os.environ.get("ANALYZER_DECODE_TIMEOUT_S", "300"))
 _WAV_HEADER = 44
+_ENV_ERRORS = (
+    "no space left on device",
+    "permission denied",
+    "read-only file system",
+    "input/output error",
+    "cannot allocate memory",
+)
 
 
 def ffmpeg_binary() -> str:
@@ -50,8 +57,12 @@ def decode_to_wav(src: str, out_dir: str, ffmpeg: Optional[str] = None, sample_r
     except subprocess.TimeoutExpired as e:
         raise DecodeError(f"ffmpeg timed out after {DECODE_TIMEOUT_S:.0f}s") from e
     if proc.returncode != 0:
-        lines = proc.stderr.decode(errors="replace").strip().splitlines()
-        raise DecodeError(f"cannot decode audio: {lines[-1] if lines else f'ffmpeg exited {proc.returncode}'}")
+        stderr = proc.stderr.decode(errors="replace").strip()
+        lines = stderr.splitlines()
+        detail = lines[-1] if lines else f"ffmpeg exited {proc.returncode}"
+        if any(err in stderr.lower() for err in _ENV_ERRORS):
+            raise ModelError(f"audio decode failed: {detail}")
+        raise DecodeError(f"cannot decode audio: {detail}")
     if not os.path.isfile(out) or os.path.getsize(out) <= _WAV_HEADER:
         raise DecodeError("audio is empty")
     return out

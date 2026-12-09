@@ -20,6 +20,9 @@ import { research_actions } from '../backpack';
 import * as itunes from '../itunes';
 import { get_best_lyrics, lyrics_actions_for_tracks, queue_never_looked_up } from '../lyrics';
 import { pending_upload_actions } from '../media';
+import { release_check_actions } from '../releases';
+import { release_window } from '../releases/logic';
+import type { ReleaseService } from '../releases/logic';
 import { resolve_playlist_track_ids } from '../playlists';
 import { encode_cursor, in_progress, next_cursor } from './cursor';
 import type { Cursor } from './cursor';
@@ -438,7 +441,7 @@ function queue_background(track_ids: readonly string[], entity_ids: readonly str
 	if (entity_ids.length > 0) run('itunes', itunes.enqueue_if_needed(entity_ids));
 }
 
-export async function pull(user: AuthUser, cursor: Cursor | null): Promise<SyncPullResponse> {
+export async function pull(user: AuthUser, cursor: Cursor | null, services: readonly ReleaseService[] = []): Promise<SyncPullResponse> {
 	const resuming = cursor && in_progress(cursor) ? cursor : null;
 	// Once per sweep, and only when stale: resolving inheritance can run searches over the whole catalog.
 	if (!resuming) await refresh_inherited_scope(user.id);
@@ -464,6 +467,9 @@ export async function pull(user: AuthUser, cursor: Cursor | null): Promise<SyncP
 		if (ctx.page_tracks.length > 0) actions.push(...await lyrics_actions_for_tracks(user, ctx.page_tracks, LYRICS_ACTIONS_PER_PAGE));
 		if (!position) actions.push(...await pending_upload_actions(user, UPLOAD_ACTIONS_PER_PULL));
 		if (!position) actions.push(...await research_actions(user, RESEARCH_ACTIONS_PER_PULL));
+		if (!position && services.length > 0) {
+			actions.push(...await release_check_actions(user, services, release_window(new Date(), config.NEW_RELEASES_WINDOW_DAYS)));
+		}
 	} catch (err) {
 		log.warn('could not build actions', err);
 	}

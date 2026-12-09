@@ -1,0 +1,115 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "cc13d7e0-7921-41b2-9531-15fe4dd4e4f7",
+  "prevIds": [
+    "b61218e1-d09e-4810-9387-24da76a362fd"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "artist_release_checks_table",
+        "attempts"
+      ],
+      "writes": [
+        "s|col|public.artist_release_checks_table.attempts",
+        "n|col|public.artist_release_checks_table.attempts",
+        "e|col|public.artist_release_checks_table.attempts"
+      ],
+      "reads": [
+        "n|tbl|public.artist_release_checks_table",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "artist_release_checks_table",
+        "retry_after"
+      ],
+      "writes": [
+        "s|col|public.artist_release_checks_table.retry_after",
+        "n|col|public.artist_release_checks_table.retry_after",
+        "e|col|public.artist_release_checks_table.retry_after"
+      ],
+      "reads": [
+        "n|tbl|public.artist_release_checks_table",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "artist_release_checks_table",
+        "last_error"
+      ],
+      "writes": [
+        "s|col|public.artist_release_checks_table.last_error",
+        "n|col|public.artist_release_checks_table.last_error",
+        "e|col|public.artist_release_checks_table.last_error"
+      ],
+      "reads": [
+        "n|tbl|public.artist_release_checks_table",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "artist_release_checks_table",
+        "name": "attempts",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "artist_release_checks_table",
+        "name": "retry_after",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "artist_release_checks_table",
+        "name": "last_error",
+        "type": "varchar(500)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

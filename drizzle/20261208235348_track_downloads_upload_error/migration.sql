@@ -1,0 +1,1 @@
+ALTER TABLE "track_downloads_table" ADD COLUMN "upload_error" varchar(32);
