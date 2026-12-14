@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detect_ttml_sync, genius_version, kugou_version, lrclib_versions, qqmusic_version, ttml_version, unison_version, ytm_version } from './formats';
+import { detect_ttml_sync, detect_version, genius_version, kugou_version, lrclib_versions, qqmusic_version, ttml_version, unison_version, ytm_version } from './formats';
 
 describe('TTML (BiniLyrics / lrc.red)', () => {
 	it('prefers the service hint, then the timing attribute, then structure', () => {
@@ -63,5 +63,14 @@ describe('Genius / YouTube Music', () => {
 		expect(ytm_version({ description: 'a' })).toMatchObject({ format: 'YTM_JSON', sync_type: 'NONE' });
 		expect(ytm_version('')).toBeNull();
 		expect(ytm_version(undefined)).toBeNull();
+	});
+});
+
+describe('uploaded lyrics', () => {
+	it('tells TTML, enhanced LRC, LRC and plain text apart by content', () => {
+		expect(detect_version('<?xml version="1.0"?>\n<tt xmlns="http://www.w3.org/ns/ttml"><body><p begin="1s">a</p></body></tt>')).toMatchObject({ format: 'TTML', sync_type: 'LINE' });
+		expect(detect_version('[00:01.00]<00:01.00>a <00:01.50>b')).toMatchObject({ format: 'ELRC', sync_type: 'WORD' });
+		expect(detect_version('[ar:x]\n[00:01.00]a')).toMatchObject({ format: 'LRC', sync_type: 'LINE' });
+		expect(detect_version('a <ttl> b\n[chorus]')).toEqual({ format: 'PLAIN', sync_type: 'NONE', raw_content: 'a <ttl> b\n[chorus]' });
 	});
 });

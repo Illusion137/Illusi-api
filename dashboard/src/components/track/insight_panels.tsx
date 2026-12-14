@@ -1,9 +1,12 @@
+import { DownloadIcon } from 'lucide-react';
 import { Mark, Mono, Panel } from '@/components/kit/kit';
 import { Ago } from '@/components/kit/time';
 import { AnimatedShape } from '@/components/entity/artwork';
+import { Button } from '@/components/ui/button';
 import type { AnimatedArtwork, Thumbnail } from '@/lib/types';
 import { LyricsWorkbench } from './lyrics_workbench';
 import type { LyricsLookup, LyricsVersion } from './lyrics_workbench';
+import { LyricsUpload } from './lyrics_upload';
 import { PlayButton } from './playback';
 import { bar_starts } from './rough_lyrics';
 import { RoughLyrics } from './rough_lyrics_view';
@@ -35,13 +38,16 @@ const tone = (status: string) => (status === 'DONE' || status === 'FOUND' ? 'ok'
 /** Analyzer features on a 0-1 scale (brightness is a spectral centroid in Hz, shown as a number). */
 const FEATURES = ['danceability', 'arousal', 'valence', 'acousticness', 'instrumentalness', 'speechiness', 'liveness'];
 
-export function ListenPanel({ insight: d, duration_ms }: { insight: TrackInsight; duration_ms: number }) {
+export function ListenPanel({ insight: d, duration_ms, download }: { insight: TrackInsight; duration_ms: number; download: string | null }) {
 	const a = d.analysis;
 	const s = d.view.sample_data;
 	return (
 		<Panel title="Listen & analysis" aside={a ? <Mark tone={tone(a.status)}>{a.status.toLowerCase()}</Mark> : <Mark tone="idle">not analyzed</Mark>} className="xl:col-span-2">
 			<div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-				<PlayButton />
+				<div className="flex items-center gap-3">
+					<PlayButton />
+					{download && <Button variant="outline" size="sm" asChild><a href={download} download><DownloadIcon />Download</a></Button>}
+				</div>
 				{s && (
 					<div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
 						<Stat label="key" value={String(s.key)} />
@@ -99,16 +105,16 @@ function Job({ label, status, at, detail }: { label: string; status: string | un
 	);
 }
 
-export function LyricsPanel({ insight: d }: { insight: TrackInsight }) {
+export function LyricsPanel({ insight: d, track_id }: { insight: TrackInsight; track_id: string }) {
 	return (
-		<Panel title={`Lyrics (${d.lyrics.length})`} className="xl:col-span-2">
+		<Panel title={`Lyrics (${d.lyrics.length})`} aside={<LyricsUpload track_id={track_id} />} className="xl:col-span-2">
 			<LyricsWorkbench versions={d.lyrics} lookups={d.lyrics_lookups} />
 		</Panel>
 	);
 }
 
 /**
- * Every word the analyzer heard, in order, lined up on the bar grid. Prefers the alignment's words (Whisper on the
+ * Every word the analyzer heard, in order, broken into lines. Prefers the alignment's words (Whisper on the
  * separated vocals) over the first pass's; hidden until the track is analyzed.
  */
 export function RoughLyricsPanel({ insight: d }: { insight: TrackInsight }) {
@@ -119,11 +125,7 @@ export function RoughLyricsPanel({ insight: d }: { insight: TrackInsight }) {
 	const heard = aligned ?? (a.words?.length && a.word_times ? { words: a.words, word_times: a.word_times } : null);
 	if (!heard) return null;
 	const bars = bar_starts(a.downbeats, a.grid_beats ?? a.beats);
-	return (
-		<Panel title="Rough lyrics" aside={<span className="text-[12px] text-muted-foreground">{heard.words.length} words · {aligned ? 'alignment' : 'first pass'}{bars.length < 2 ? ' · no beat grid' : ''}</span>} className="xl:col-span-2">
-			<RoughLyrics words={heard.words} word_times={heard.word_times} bars={bars} />
-		</Panel>
-	);
+	return <RoughLyrics words={heard.words} word_times={heard.word_times} bars={bars} info={`${heard.words.length} words · ${aligned ? 'alignment' : 'first pass'}${bars.length < 2 ? ' · no beat grid' : ''}`} />;
 }
 
 /** The track's thumbnails, or the iTunes match's artwork (at 600 px) when it has none of its own. */

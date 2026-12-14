@@ -37,6 +37,13 @@ export function lrc_version(text: string): LyricsVersion {
 		: { format: 'LRC', sync_type: 'LINE', raw_content: text };
 }
 
+/** Lyrics pasted or uploaded as a file: TTML, LRC (enhanced or not), or else plain text. */
+export function detect_version(text: string): LyricsVersion {
+	if (/<tt[\s>]/u.test(text)) return ttml_version(text);
+	if (is_lrc(text)) return lrc_version(text);
+	return { format: 'PLAIN', sync_type: 'NONE', raw_content: text };
+}
+
 const non_empty = (s: string | null | undefined): s is string => typeof s === 'string' && s.trim().length > 0;
 
 export interface LrclibResultLike {

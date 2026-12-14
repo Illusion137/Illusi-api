@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { DownloadIcon } from 'lucide-react';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { AuditTable } from '@/components/entity/audit_table';
@@ -10,6 +11,7 @@ import { Cover } from '@/components/entity/artwork';
 import { ArtworkPanel, ItunesPanel, ListenPanel, LyricsPanel, RoughLyricsPanel, track_art } from '@/components/track/insight_panels';
 import type { TrackInsight } from '@/components/track/insight_panels';
 import { PlaybackProvider } from '@/components/track/playback';
+import { Button } from '@/components/ui/button';
 import { api } from '@/lib/server/api';
 import { datetime } from '@/lib/format';
 import { track_length } from '@/lib/format_media';
@@ -34,6 +36,8 @@ export default async function TrackPage({ params }: PageProps<'/tracks/[id]'>) {
 	const t = d.track;
 	const sids = d.service_ids ?? {};
 	const primary_album = d.credits?.albums.find(a => a.primary);
+	const download_name = `${d.credits?.artists.map(a => a.name).join(', ') ?? t.artists.join(', ')} - ${t.title}`;
+	const download = (resource_id: string) => `/api/download/${resource_id}?name=${encodeURIComponent(download_name)}`;
 
 	return (
 		<PlaybackProvider src={resource ? `/api/stream/media/${resource}` : null} duration_ms={t.duration_ms ?? 0}>
@@ -58,8 +62,8 @@ export default async function TrackPage({ params }: PageProps<'/tracks/[id]'>) {
 			</div>
 			<MergeTray current_id={t.id} />
 			<div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-				<ListenPanel insight={insight} duration_ms={t.duration_ms ?? 0} />
-				<LyricsPanel insight={insight} />
+				<ListenPanel insight={insight} duration_ms={t.duration_ms ?? 0} download={resource ? download(resource) : null} />
+				<LyricsPanel insight={insight} track_id={t.id} />
 				<ArtworkPanel insight={insight} />
 				<ItunesPanel insight={insight} />
 				<Panel title="Overview">
@@ -88,7 +92,12 @@ export default async function TrackPage({ params }: PageProps<'/tracks/[id]'>) {
 													<td className="px-2 py-2">{m.quality ?? '—'}</td>
 													<td className="px-2 py-2">{m.uploaded_by ? <Link href={`/users/${m.uploaded_by}`} className="hover:underline">{m.uploader ?? short_id(m.uploaded_by)}</Link> : '—'}</td>
 													<td className="px-2 py-2 text-muted-foreground"><Ago value={m.created_at} /></td>
-													<td className="px-4 py-2 text-right"><DeleteMedia media={m} track_title={t.title} /></td>
+													<td className="px-4 py-2 text-right">
+														<span className="inline-flex items-center gap-1">
+															<Button variant="ghost" size="icon-xs" asChild><a href={download(m.resource_id)} download title="Download" aria-label="Download"><DownloadIcon /></a></Button>
+															<DeleteMedia media={m} track_title={t.title} />
+														</span>
+													</td>
 												</tr>
 											))}
 										</tbody>

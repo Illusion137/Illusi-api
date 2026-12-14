@@ -1,9 +1,13 @@
+import { eq } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../../db';
 import { PendingEvents } from '../../core/events';
 import { HttpError, json_body, parse_body, require_user } from '../../core/http';
 import { resolve_redirect } from '../../core/redirects';
+import { tracks_table } from '../../db/schema';
+import { detect_version } from '../lyrics/formats';
+import { upsert_user_lyrics } from '../lyrics/user_lyrics';
 import {
 	audit_query_schema, backpack_overview, backpack_query_schema, list_audit, remove_media, search_tracks, service_ids_batch, service_ids_batch_schema, service_ids_detail, track_detail,
 	tracks_query_schema
@@ -36,6 +40,29 @@ import { admin_delete_user, list_users, revoke_user_sessions, update_user, user_
 
 /** Mounted at `/admin` after `require_auth` and `require_admin`. */
 export const admin_router = Router();
+
+const lyrics_upload_schema = z.object({ raw_content: z.string().trim().min(1).max(512_000) });
+
+/**
+ * Lyrics uploaded from the track page (TTML, LRC or plain text, told apart by their content), stored as the admin's
+ * own `USER` version: replaces their previous upload on the track and ranks like any user's edit. Before the
+ * router's body parser, since word-synced TTML can run past its limit.
+ */
+admin_router.put('/tracks/:id/lyrics', json_body('1mb'), async (req, res) => {
+	const admin = require_user(req);
+	const track_id = await resolve_redirect(db, entity_id(req.params.id));
+	const version = detect_version(parse_body(lyrics_upload_schema, req.body).raw_content);
+	const [track] = await db.select({ id: tracks_table.id }).from(tracks_table).where(eq(tracks_table.id, track_id));
+	if (!track) throw new HttpError(404, 'track not found');
+	const events = new PendingEvents();
+	await db.transaction(async (tx) => {
+		await upsert_user_lyrics(tx, admin.id, track_id, version, events);
+		await write_audit(tx, { action: 'admin_lyrics_upload', actor: 'admin', actor_user_id: admin.id, entity_table: 'tracks_table', entity_id: track_id, details: { format: version.format, sync_type: version.sync_type, bytes: version.raw_content.length } });
+	});
+	events.flush();
+	res.json({ track_id, format: version.format, sync_type: version.sync_type });
+});
+
 admin_router.use(json_body('256kb'));
 
 const id_param = z.coerce.number().int().positive();
