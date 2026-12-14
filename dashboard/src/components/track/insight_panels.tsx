@@ -125,7 +125,7 @@ export function RoughLyricsPanel({ insight: d }: { insight: TrackInsight }) {
 	const heard = aligned ?? (a.words?.length && a.word_times ? { words: a.words, word_times: a.word_times } : null);
 	if (!heard) return null;
 	const bars = bar_starts(a.downbeats, a.grid_beats ?? a.beats);
-	return <RoughLyrics words={heard.words} word_times={heard.word_times} bars={bars} info={`${heard.words.length} words · ${aligned ? 'alignment' : 'first pass'}${bars.length < 2 ? ' · no beat grid' : ''}`} />;
+	return <RoughLyrics words={heard.words} word_times={heard.word_times} bars={bars} repeats={al?.status === 'DONE' ? al.repeats : null} info={`${heard.words.length} words · ${aligned ? 'alignment' : 'first pass'}${bars.length < 2 ? ' · no beat grid' : ''}`} />;
 }
 
 /** The track's thumbnails, or the iTunes match's artwork (at 600 px) when it has none of its own. */
