@@ -133,7 +133,9 @@ curl -fsSL https://tailscale.com/install.sh | sh && tailscale up --hostname=illu
 tailscale serve --bg --https=443 http://127.0.0.1:3100   # once; the first run may ask you to enable Serve
 ```
 
-It's then at `https://<host>.<tailnet>.ts.net`. Sign in with an account whose role is `ADMIN`
+It's then at `https://<host>.<tailnet>.ts.net`. Serve listens on the tailnet address's port 443, so set
+`PUBLIC_IPV4` and `PUBLIC_IPV6` in `.env` to the VPS's public addresses (`ip -br addr show eth0`): nginx-proxy then
+binds only those, and neither side fails to start after a reboot. Sign in with an account whose role is `ADMIN`
 (`update users_table set role = 'ADMIN' where email = '<you>';`, afterwards from its Users page). Every action goes
 through `/api/v1/admin` and is written to the audit log. Deploys build and start it with the API
 (`scripts/deploy.sh`, `scripts/force-deploy.sh`), and a deploy creates `DASHBOARD_SESSION_SECRET` in `.env` if

@@ -40,9 +40,13 @@ x-app: &app
 services:
   nginx-proxy:
     image: nginxproxy/nginx-proxy:1.11.6
+    # Set PUBLIC_IPV4/PUBLIC_IPV6 in .env to the VPS's public addresses: `tailscale serve` (the dashboard) listens on the
+    # tailnet address's port 443, and whichever of it and a wildcard bind starts second at boot fails.
     ports:
-      - "80:80"
-      - "443:443"
+      - "${PUBLIC_IPV4:-0.0.0.0}:80:80"
+      - "${PUBLIC_IPV4:-0.0.0.0}:443:443"
+      - "[${PUBLIC_IPV6:-::}]:80:80"
+      - "[${PUBLIC_IPV6:-::}]:443:443"
     environment:
       DEFAULT_HOST: ${DOMAIN:?set DOMAIN in .env}
       # Serve /.well-known/acme-challenge/ from /usr/share/nginx/html (certbot's webroot), also over HTTP before a cert exists.
