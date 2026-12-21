@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import type { AnimatedArtwork, Thumbnail } from '@/lib/types';
 import { LyricsWorkbench } from './lyrics_workbench';
 import type { LyricsLookup, LyricsVersion } from './lyrics_workbench';
+import { GeniusLookup } from './genius_lookup';
 import { LyricsUpload } from './lyrics_upload';
 import { PlayButton } from './playback';
 import { bar_starts } from './rough_lyrics';
@@ -107,7 +108,7 @@ function Job({ label, status, at, detail }: { label: string; status: string | un
 
 export function LyricsPanel({ insight: d, track_id }: { insight: TrackInsight; track_id: string }) {
 	return (
-		<Panel title={`Lyrics (${d.lyrics.length})`} aside={<LyricsUpload track_id={track_id} />} className="xl:col-span-2">
+		<Panel title={`Lyrics (${d.lyrics.length})`} aside={<div className="flex items-center gap-1"><GeniusLookup track_id={track_id} /><LyricsUpload track_id={track_id} /></div>} className="xl:col-span-2">
 			<LyricsWorkbench versions={d.lyrics} lookups={d.lyrics_lookups} />
 		</Panel>
 	);

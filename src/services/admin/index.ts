@@ -8,6 +8,7 @@ import { resolve_redirect } from '../../core/redirects';
 import { tracks_table } from '../../db/schema';
 import { detect_version } from '../lyrics/formats';
 import { upsert_user_lyrics } from '../lyrics/user_lyrics';
+import { genius_on_demand, with_deadline } from '../lyrics/genius_server';
 import {
 	audit_query_schema, backpack_overview, backpack_query_schema, list_audit, remove_media, search_tracks, service_ids_batch, service_ids_batch_schema, service_ids_detail, track_detail,
 	tracks_query_schema
@@ -61,6 +62,25 @@ admin_router.put('/tracks/:id/lyrics', json_body('1mb'), async (req, res) => {
 	});
 	events.flush();
 	res.json({ track_id, format: version.format, sync_type: version.sync_type });
+});
+
+const ADMIN_GENIUS_WAIT_MS = 50_000;
+
+/**
+ * Looks the track up on Genius now, through the browser sidecar (the dashboard's track page). Ignores the track's
+ * wait after an earlier failure, never the global Genius rate limits. Stored like a client's `POST /ingest/genius`,
+ * as the admin's contribution.
+ */
+admin_router.post('/tracks/:id/lyrics/genius', async (req, res) => {
+	const admin = require_user(req);
+	const runner = genius_on_demand();
+	if (!runner) throw new HttpError(409, 'server-side Genius is off (GENIUS_BROWSER_URL)');
+	const track_id = await resolve_redirect(db, entity_id(req.params.id));
+	const [track] = await db.select({ id: tracks_table.id }).from(tracks_table).where(eq(tracks_table.id, track_id));
+	if (!track) throw new HttpError(404, 'track not found');
+	// Under the dashboard proxy's 60 s; a slower lookup (browser launch, challenge) answers 'pending' and stores later.
+	const outcome = await with_deadline(runner.run(admin, track_id, true), ADMIN_GENIUS_WAIT_MS);
+	res.json({ track_id, outcome });
 });
 
 admin_router.use(json_body('256kb'));

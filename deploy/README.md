@@ -123,6 +123,59 @@ Unverified users can sign in and call `/api/v1/auth/*` (including `POST /auth/re
 `403 {"code":"EMAIL_NOT_VERIFIED"}` until they follow the link. Users created before this feature are unverified too; to grandfather
 them: `update users_table set email_verified_at = now() where email_verified_at is null;`.
 
+## Genius lyrics on the server (optional)
+
+The apps look lyrics up on Genius themselves (`CHECK_GENIUS`). The API can also do it, **on demand only**:
+- when a user opens a track's lyrics and every server service has a current NOT_FOUND;
+- when an admin presses **Genius** on the dashboard's track page.
+
+It never runs from background rechecks, sync or the reconcile worker.
+
+genius.com puts Cloudflare in front of non-browser clients, and it matches on the client's TLS fingerprint. In
+staging tests, Node's `fetch` was challenged even with a fresh `cf_clearance` cookie and the browser's exact
+User-Agent. So the `browser` service (`browser/`, compose profile `genius`) makes the requests:
+- It runs a headful Chromium under Xvfb, driven by patchright, a Playwright build with the automation tells patched out.
+- Search API calls run as `fetch` inside a genius.com page, and lyrics pages are loaded in that same page.
+- When a challenge shows, it waits it out, then clicks the Turnstile checkbox (at most 3 times).
+
+The API parses the responses the way lib-origin does and stores them through the same path as `POST /ingest/genius`.
+
+Turning it on:
+
+```sh
+echo 'GENIUS_BROWSER_URL=http://browser:8790' >> .env       # then scripts/upload-env.sh from your machine
+scripts/compose.sh --profile genius up -d --build browser   # builds browser/ on the host (amd64 or arm64)
+scripts/compose.sh up -d --no-deps api                       # picks up the setting
+```
+
+Turning it off: empty `GENIUS_BROWSER_URL`, then `scripts/compose.sh --profile genius stop browser`.
+
+Limits:
+- **Rate limits** (all in `.env.example`):
+  - one request at a time;
+  - `GENIUS_MIN_INTERVAL_MS` (5 s) between requests;
+  - `GENIUS_MAX_PER_HOUR` (60) requests an hour; a lookup makes two.
+- **Failures:** after a challenge the sidecar couldn't pass, a 429, or an unreachable sidecar, all requests pause
+  for `GENIUS_FAILURE_COOLDOWN_MIN` (15). The pause doubles with each failure in a row, up to 6 h.
+- **Per track:** a track whose lookup failed waits `GENIUS_TRACK_RETRY_MIN` (360) before the server tries it again,
+  and the apps are asked meanwhile.
+- **Lyrics requests** wait `GENIUS_DEADLINE_MS` (20 s) for the lookup, which keeps going and stores in the background
+  if it takes longer.
+- **Rollouts:** the limits are per API process, so during a rollout two replicas briefly hold separate ones.
+
+Cost: the image is about 1.4 GB (Debian's Chromium). The service has no published port, and there's no state to
+keep: the browser profile lives in memory. Chromium launches on the first request and closes after `BROWSER_IDLE_MS`
+(10 min) idle. On the Raspberry Pi staging box it used about 400 MB while warm (`BROWSER_MEM_LIMIT` caps it). A
+lookup took about 6 s warm (search ~1 s, lyrics page ~5 s) and about 14 s from a cold launch.
+
+`docker logs` on the `browser` container shows every request as a JSON line, with its `outcome`:
+- `no_challenge`;
+- `passed`: cleared by waiting;
+- `passed_after_click`: needed the checkbox;
+- `failed`.
+
+That's how often clicks are needed.
+
 ## Monitoring
 
 **Admin dashboard.** A separate Next.js app (`dashboard/`, the `dashboard` compose service) that listens on

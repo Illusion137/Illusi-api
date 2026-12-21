@@ -1,4 +1,4 @@
-# Solves genius.com's Cloudflare challenge for the API's on-demand Genius lookups (src/services/lyrics/genius_clearance.ts):
+# Fetches genius.com for the API's on-demand Genius lookups (src/services/lyrics/genius_server.ts) from inside a
 # headful Chromium under Xvfb, driven by patchright (Playwright with the automation leaks patched out).
 # Debian's chromium package (amd64 and arm64) instead of a downloaded browser: patchright-core only drives it.
 FROM node:24-bookworm-slim

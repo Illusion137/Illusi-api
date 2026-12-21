@@ -149,29 +149,20 @@ const schema = z.object({
 	/** Test seam: `not_found` makes every server-side lyrics service answer NOT_FOUND without a network call. */
 	LYRICS_SERVERS_STUB: z.enum(['off', 'not_found']).default('off'),
 	/**
-	 * The server's own Genius lookup (lyrics/genius_server.ts), only on demand: a user opening a track's lyrics once
-	 * every server service came up empty, or an admin from the dashboard. Never in background or bulk lookups. Off
-	 * leaves Genius to the clients (CHECK_GENIUS), as before.
+	 * The server's own Genius lookup (lyrics/genius_server.ts) through the browser sidecar (browser/), only on demand:
+	 * a user opening a track's lyrics once every server service came up empty, or an admin from the dashboard; never in
+	 * background or bulk lookups. Empty leaves Genius to the clients (CHECK_GENIUS), as before.
 	 */
-	GENIUS_SERVER: z.stringbool().default(false),
-	/** The browser sidecar (browser/) that solves Genius's Cloudflare challenge. Empty sends requests without clearance. */
 	GENIUS_BROWSER_URL: z.string().trim().default(''),
+	/** One sidecar request, a browser launch and a challenge included. */
 	GENIUS_BROWSER_TIMEOUT_MS: num(60_000),
-	/** Browser launches: at least this many minutes apart, at most this many per hour, backing off from GENIUS_BROWSER_BACKOFF_MIN (doubling, up to 6 h) after a failed one. */
-	GENIUS_BROWSER_MIN_INTERVAL_MIN: num(5),
-	GENIUS_BROWSER_MAX_PER_HOUR: num(3),
-	GENIUS_BROWSER_BACKOFF_MIN: num(15),
-	/** The solved clearance (cookies + User-Agent) is reused this long, or until cf_clearance expires if sooner. Empty file keeps it in memory only. */
-	GENIUS_CLEARANCE_TTL_MIN: num(30),
-	GENIUS_CLEARANCE_FILE: z.string().default(path.resolve('data/genius/clearance.json')),
-	/** Requests to genius.com: one at a time, at least this far apart, at most this many per hour. */
+	/** Requests to genius.com: one at a time, at least this far apart, at most this many per hour (a lookup is two). */
 	GENIUS_MIN_INTERVAL_MS: num(5_000),
 	GENIUS_MAX_PER_HOUR: num(60),
-	/** After a challenge, 429 or error that clearance didn't fix, no requests for this long (doubling, up to 6 h). */
+	/** After a challenge the sidecar couldn't pass, a 429, an error or an unreachable sidecar: no requests for this long (doubling, up to 6 h). */
 	GENIUS_FAILURE_COOLDOWN_MIN: num(15),
 	/** A track whose server lookup failed or was skipped isn't tried by the server again for this long (clients still are). */
 	GENIUS_TRACK_RETRY_MIN: num(360),
-	GENIUS_REQUEST_TIMEOUT_MS: num(15_000),
 	/** How long a lyrics request waits for the server's Genius lookup; it finishes and stores in the background after. */
 	GENIUS_DEADLINE_MS: num(20_000),
 

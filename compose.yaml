@@ -188,6 +188,22 @@ services:
     restart: unless-stopped
     logging: *logging
 
+  # Fetches genius.com from a headful Chromium for the API's on-demand Genius lookups (browser/). Off until
+  # `--profile genius` and GENIUS_BROWSER_URL=http://browser:8790 in .env (deploy/README.md). Built on the host.
+  browser:
+    image: ${BROWSER_IMAGE:-illusi-browser}:${BROWSER_TAG:-latest}
+    build: ./browser
+    profiles: [genius]
+    # Reaps Chromium's exited processes.
+    init: true
+    shm_size: 256mb
+    mem_limit: ${BROWSER_MEM_LIMIT:-1536m}
+    environment:
+      # Only reachable on the compose network (no published port). The browser closes after this long without requests.
+      BROWSER_IDLE_MS: ${BROWSER_IDLE_MS:-600000}
+    restart: unless-stopped
+    logging: *logging
+
   analyzer:
     image: ${ANALYZER_IMAGE:-ghcr.io/illusion137/illusi-analyzer}:${ANALYZER_TAG:-latest}
     environment:

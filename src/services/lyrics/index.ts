@@ -10,7 +10,9 @@ import { PendingEvents } from '../../core/events';
 import { HttpError, json_body, parse_body, require_user, uuid_schema } from '../../core/http';
 import { rate_limit_user } from '../../core/rate_limit';
 import { resolve_redirect } from '../../core/redirects';
+import { config } from '../../config';
 import { ingest_genius } from './genius_ingest';
+import { genius_on_demand, server_genius_step } from './genius_server';
 import { enqueue_background, lookup_track, lookup_track_with_deadline } from './lookup';
 import { client_services_to_ask, due_server_services, is_instrumental } from './schedule';
 import { genius_instrumental_tracks, has_lyrics_rows, load_lookups, load_track_context, never_looked_up, resolve_best_rows, search_query } from './store';
@@ -56,8 +58,8 @@ function action_bodies(track_id: string, services: readonly ClientService[], que
 		: { type: 'CHECK_YOUTUBE_MUSIC', track_id, query, ...(youtube_id ? { youtube_id } : {}) });
 }
 
-async function actions_for_track(user: AuthUser, track_id: string, lookups: LookupMap, now: Date): Promise<ActionType[]> {
-	const services = client_services_to_ask(lookups, now, false);
+async function actions_for_track(user: AuthUser, track_id: string, lookups: LookupMap, now: Date, skip_genius = false): Promise<ActionType[]> {
+	const services = client_services_to_ask(lookups, now, false).filter(s => !(skip_genius && s === 'GENIUS'));
 	if (services.length === 0) return [];
 	const ctx = await load_track_context(db, track_id);
 	if (!ctx) return [];
@@ -127,7 +129,15 @@ async function get_track_lyrics(user: AuthUser, id: string): Promise<LyricsRespo
 	state = await current_state(track_id);
 	const found = respond(track_id, state);
 	if (found) return found;
-	return with_actions({ track_id, lyrics: null }, await actions_for_track(user, track_id, state.lookups, new Date()));
+
+	// Step 2: the server's own Genius lookup, on demand only (GENIUS_BROWSER_URL); clients are asked when it can't.
+	const genius = await server_genius_step(genius_on_demand(), user, track_id, state.lookups, state.instrumental, new Date(), config.GENIUS_DEADLINE_MS);
+	if (genius.outcome !== null && genius.outcome !== 'pending') {
+		state = await current_state(track_id);
+		const from_genius = respond(track_id, state);
+		if (from_genius) return from_genius;
+	}
+	return with_actions({ track_id, lyrics: null }, await actions_for_track(user, track_id, state.lookups, new Date(), genius.skip_client_genius));
 }
 
 lyrics_router.get('/tracks/:id/lyrics', rate_limit_user('lyrics_get', 120, 60_000), async (req, res) => {

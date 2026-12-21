@@ -1,4 +1,3 @@
-import { Genius } from '@origin/genius/genius';
 import type { Result } from '@origin/genius/types/Search';
 import { config } from '../../config';
 import { db } from '../../db';
@@ -6,30 +5,32 @@ import type { AuthUser } from '../../core/auth/tokens';
 import { PendingEvents } from '../../core/events';
 import { logger } from '../../core/log';
 import { name_similarity } from '../../core/normalize';
-import { clearance_from_config } from './genius_clearance';
-import type { Clearance, GeniusClearance } from './genius_clearance';
+import { is_challenge, sidecar_fetch } from './genius_browser';
+import type { BrowserFetch, BrowserResponse } from './genius_browser';
 import { ingest_genius_server } from './genius_ingest';
-import { error_message } from './servers';
+import type { GeniusIngestResult } from './genius_ingest';
+import { extract_preloaded_state, search_url, song_hits, song_page_url } from './genius_pages';
+import { client_services_to_ask } from './schedule';
 import { load_track_context, search_query } from './store';
-import type { TrackContext } from './store';
+import type { LookupMap, TrackContext } from './store';
 
 const log = logger('genius');
 
 /**
- * The server's own Genius lookup, on demand only (GENIUS_SERVER): `GET /tracks/:id/lyrics` once every server service
- * has a current NOT_FOUND and Genius is due, or an admin from the dashboard. Background rechecks, sync and the
- * reconcile worker never get here; they keep handing CHECK_GENIUS to clients.
+ * The server's own Genius lookup, on demand only (GENIUS_BROWSER_URL set): `GET /tracks/:id/lyrics` once every server
+ * service has a current NOT_FOUND and Genius is due, or an admin from the dashboard. Background rechecks, sync and
+ * the reconcile worker never get here; they keep handing CHECK_GENIUS to clients.
  *
- * lib-origin's Genius client does the requests; its default headers (a hard-coded cookie jar and User-Agent) are
- * replaced with the browser sidecar's clearance through `fetch_opts.headers`. What it finds goes through the same
- * matching and storing as a client's `POST /ingest/genius`.
+ * The browser sidecar makes the two requests (search, then the song page); lib-origin's URL and page shapes
+ * (genius_pages.ts) read them, and the page state goes through the same matching and storing as a client's
+ * `POST /ingest/genius`.
  *
  * Kept deliberately slow: one request at a time, GENIUS_MIN_INTERVAL_MS apart, GENIUS_MAX_PER_HOUR an hour, a hard
  * cooldown after a challenge or failure, one lookup per track at a time, and a failed track waits
  * GENIUS_TRACK_RETRY_MIN before the server tries it again.
  */
 
-export type GeniusServerOutcome = 'stored' | 'not_found' | 'rejected' | 'skipped' | 'failed';
+export type GeniusServerOutcome = GeniusIngestResult['kind'] | 'skipped' | 'failed';
 
 export interface LimiterOptions {
 	min_interval_ms: number;
@@ -86,51 +87,12 @@ export class RequestLimiter {
 	}
 }
 
-/** The two lib-origin calls, injected in tests. Both return lib-origin's `{ error }` values instead of throwing. */
-export interface GeniusClient {
-	search_songs: (query: string, headers: Record<string, string>) => Promise<readonly { result: Result }[] | { error: unknown }>;
-	preloaded_state: (hit: Result, headers: Record<string, string>) => Promise<unknown>;
-}
-
-const DEFAULT_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36';
-
-/** Replaces lib-origin's headers wholesale: the browser's User-Agent and cookies, nothing that could contradict them. */
-export function genius_headers(clearance: Clearance | null, kind: 'json' | 'html'): Record<string, string> {
-	return {
-		'user-agent': clearance?.user_agent ?? DEFAULT_USER_AGENT,
-		'accept': kind === 'json' ? 'application/json, text/plain, */*' : 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-		'accept-language': 'en-US,en;q=0.9',
-		...(kind === 'json' ? { 'x-requested-with': 'XMLHttpRequest' } : {}),
-		...(clearance ? { cookie: clearance.cookie } : {})
-	};
-}
-
-export function lib_origin_client(timeout_ms: number): GeniusClient {
-	return {
-		search_songs: async (query, headers) => Genius.search_songs(query, { fetch_opts: { headers, abort_ms: timeout_ms } }),
-		preloaded_state: async (hit, headers) => Genius.get_lyrics_preloaded_state(hit, { fetch_opts: { headers, abort_ms: timeout_ms } })
-	};
-}
-
-type Failure = 'challenge' | 'rate_limited' | 'not_found' | 'error';
-
-/** Only the first line: rozfetch appends the request, headers (and so the cookie) included, after it. */
-export function classify_genius_error(value: unknown): Failure {
-	const head = error_message(value).split('\n')[0].toLowerCase();
-	if (/not ok \| (403|503)\b/u.test(head)) return 'challenge';
-	if (/not ok \| 429\b/u.test(head)) return 'rate_limited';
-	if (/not ok \| 404\b/u.test(head)) return 'not_found';
-	return 'error';
-}
-
-const is_error = (value: unknown): value is { error: unknown } => typeof value === 'object' && value !== null && 'error' in value;
-
 /** The first search hit whose title and artist look like the track; ingest checks the match properly. */
 export function pick_hit(hits: readonly { result: Result }[], ctx: Pick<TrackContext, 'title' | 'artists'>): Result | null {
 	const artist = ctx.artists[0]?.name ?? '';
 	for (const { result } of hits) {
 		if (!result?.path) continue;
-		if (name_similarity(result.title, ctx.title) < 0.75 && name_similarity(result.title_with_featured ?? '', ctx.title) < 0.75) continue;
+		if (name_similarity(result.title ?? '', ctx.title) < 0.75 && name_similarity(result.title_with_featured ?? '', ctx.title) < 0.75) continue;
 		if (artist && name_similarity(result.primary_artist?.name ?? result.primary_artist_names ?? '', artist) < 0.6
 			&& !(result.artist_names ?? '').toLowerCase().includes(artist.toLowerCase())) continue;
 		return result;
@@ -139,15 +101,16 @@ export function pick_hit(hits: readonly { result: Result }[], ctx: Pick<TrackCon
 }
 
 export interface OnDemandDeps {
-	clearance: GeniusClearance;
+	fetch: BrowserFetch;
 	limiter: RequestLimiter;
-	client: GeniusClient;
 	load_context: (track_id: string) => Promise<TrackContext | null>;
 	/** Stores `result` (a page's preloaded_state, or `'NOT_FOUND'`) through the ingest path. */
-	ingest: (user: AuthUser, track_id: string, result: unknown) => Promise<'stored' | 'not_found' | 'rejected'>;
+	ingest: (user: AuthUser, track_id: string, result: unknown) => Promise<GeniusIngestResult['kind']>;
 	track_retry_ms: number;
 	now: () => number;
 }
+
+type Fetched = { ok: BrowserResponse } | { fail: 'not_found' | 'failed' } | null;
 
 export class GeniusOnDemand {
 	private readonly in_flight = new Map<string, Promise<GeniusServerOutcome>>();
@@ -160,7 +123,7 @@ export class GeniusOnDemand {
 		return this.in_flight.has(track_id);
 	}
 
-	/** Whether the server would try this track now (not cooling down for it, nor for Genius as a whole). */
+	/** Whether the server would try this track now: running already, or neither it nor Genius as a whole is waiting. */
 	may_try(track_id: string): boolean {
 		if (this.in_flight.has(track_id)) return true;
 		if ((this.retry_at.get(track_id) ?? 0) > this.deps.now()) return false;
@@ -192,55 +155,76 @@ export class GeniusOnDemand {
 	}
 
 	/**
-	 * One limited request with the current clearance; a challenge refreshes the clearance once and tries again.
-	 * `null` when the limiter or the launch limits refused.
+	 * One limited request through the sidecar. A challenge it couldn't get past is tried once more (a fresh page load
+	 * there); a second one, a 429, an error or an unreachable sidecar pauses all Genius requests. `null`: the limiter
+	 * refused.
 	 */
-	private async request<T>(send: (c: Clearance | null) => Promise<T>): Promise<{ ok: T } | { fail: Failure } | null> {
-		const { clearance, limiter } = this.deps;
-		let c = clearance.enabled ? await clearance.get() : null;
-		if (clearance.enabled && !c) return null;
+	private async request(url: string, kind: 'json' | 'html'): Promise<Fetched> {
+		const { limiter } = this.deps;
 		for (let attempt = 0; attempt < 2; attempt++) {
-			const res = await limiter.run(() => send(c));
+			let res: BrowserResponse | null;
+			try {
+				res = await limiter.run(() => this.deps.fetch(url, kind));
+			} catch (err) {
+				limiter.failed();
+				log.warn('browser sidecar request failed', { kind, error: err instanceof Error ? err.message : String(err) });
+				return { fail: 'failed' };
+			}
 			if (res === null) return null;
-			if (!is_error(res)) {
-				limiter.succeeded();
-				return { ok: res };
+			if (res.outcome !== 'no_challenge') log.info(`Genius challenge ${res.outcome}`, { kind, clicks: res.clicks, ms: res.ms });
+			if (is_challenge(res)) {
+				if (attempt === 0) continue;
+				limiter.failed();
+				return { fail: 'failed' };
 			}
-			const failure = classify_genius_error(res);
-			if (failure === 'not_found') return { fail: failure };
-			if (failure === 'challenge' && attempt === 0 && clearance.enabled) {
-				log.info('Genius challenged the cached clearance; refreshing it');
-				c = await clearance.refresh('https://genius.com/', c ?? undefined);
-				if (!c) return null;
-				continue;
+			if (res.status === 404) return { fail: 'not_found' };
+			if (res.status < 200 || res.status >= 300) {
+				limiter.failed();
+				log.warn(`Genius answered ${res.status}`, { kind });
+				return { fail: 'failed' };
 			}
-			limiter.failed();
-			log.warn(`Genius request failed: ${failure}`, { error: error_message(res).split('\n')[0].slice(0, 200) });
-			return { fail: failure };
+			limiter.succeeded();
+			return { ok: res };
 		}
-		return null;
+		return { fail: 'failed' };
 	}
 
 	private async lookup(user: AuthUser, track_id: string): Promise<GeniusServerOutcome> {
 		const ctx = await this.deps.load_context(track_id);
 		if (!ctx) return 'failed';
 		const query = search_query(ctx);
-		const search = await this.request(c => this.deps.client.search_songs(query, genius_headers(c, 'json')));
+		const search = await this.request(search_url(query), 'json');
 		if (search === null) return 'skipped';
 		if ('fail' in search) return search.fail === 'not_found' ? this.deps.ingest(user, track_id, 'NOT_FOUND') : 'failed';
-		const hit = pick_hit(search.ok as readonly { result: Result }[], ctx);
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(search.ok.body);
+		} catch {
+			parsed = null;
+		}
+		const hits = song_hits(parsed);
+		if (hits === null) {
+			log.warn('unreadable Genius search response', { track_id, bytes: search.ok.body.length });
+			return 'failed';
+		}
+		const hit = pick_hit(hits, ctx);
 		if (!hit) {
-			log.info(`no Genius hit for track ${track_id}`, { query });
+			log.info(`no Genius hit for track ${track_id}`, { query, hits: hits.length });
 			return this.deps.ingest(user, track_id, 'NOT_FOUND');
 		}
-		const page = await this.request(c => this.deps.client.preloaded_state(hit, genius_headers(c, 'html')));
+		const page = await this.request(song_page_url(hit), 'html');
 		if (page === null) return 'skipped';
 		if ('fail' in page) return 'failed';
-		return this.deps.ingest(user, track_id, page.ok);
+		const state = extract_preloaded_state(page.ok.body);
+		if (state === null) {
+			log.warn('no __PRELOADED_STATE__ on the Genius page', { track_id, path: hit.path, bytes: page.ok.body.length });
+			return 'failed';
+		}
+		return this.deps.ingest(user, track_id, state);
 	}
 }
 
-async function ingest(user: AuthUser, track_id: string, result: unknown): Promise<'stored' | 'not_found' | 'rejected'> {
+async function ingest(user: AuthUser, track_id: string, result: unknown): Promise<GeniusIngestResult['kind']> {
 	const events = new PendingEvents();
 	const r = await db.transaction(async tx => ingest_genius_server(tx, user, track_id, result, events));
 	events.flush();
@@ -249,11 +233,11 @@ async function ingest(user: AuthUser, track_id: string, result: unknown): Promis
 
 let instance: GeniusOnDemand | null = null;
 
-/** The process-wide on-demand runner, or null when GENIUS_SERVER is off. */
+/** The process-wide on-demand runner, or null when GENIUS_BROWSER_URL is unset (Genius stays with the clients). */
 export function genius_on_demand(): GeniusOnDemand | null {
-	if (!config.GENIUS_SERVER) return null;
+	if (!config.GENIUS_BROWSER_URL) return null;
 	instance ??= new GeniusOnDemand({
-		clearance: clearance_from_config(),
+		fetch: sidecar_fetch(config.GENIUS_BROWSER_URL, config.GENIUS_BROWSER_TIMEOUT_MS),
 		limiter: new RequestLimiter({
 			min_interval_ms: config.GENIUS_MIN_INTERVAL_MS,
 			max_per_hour: config.GENIUS_MAX_PER_HOUR,
@@ -262,7 +246,6 @@ export function genius_on_demand(): GeniusOnDemand | null {
 			now: Date.now,
 			sleep: ms => new Promise(resolve => setTimeout(resolve, ms))
 		}),
-		client: lib_origin_client(config.GENIUS_REQUEST_TIMEOUT_MS),
 		load_context: async id => load_track_context(db, id),
 		ingest,
 		track_retry_ms: config.GENIUS_TRACK_RETRY_MIN * 60_000,
@@ -277,4 +260,22 @@ export async function with_deadline(promise: Promise<GeniusServerOutcome>, deadl
 	const out = await Promise.race([promise, new Promise<'pending'>((resolve) => { timer = setTimeout(() => resolve('pending'), deadline_ms); })]);
 	clearTimeout(timer);
 	return out;
+}
+
+export interface ServerGeniusStep {
+	/** The outcome when the server looked, `'pending'` when it is still looking past the deadline, null when it didn't. */
+	outcome: GeniusServerOutcome | 'pending' | null;
+	/** Don't hand clients CHECK_GENIUS this time: the server's lookup is still running and will store its result. */
+	skip_client_genius: boolean;
+}
+
+/**
+ * The one on-demand trigger, from `GET /tracks/:id/lyrics` after the server services found nothing: runs only when
+ * Genius is a client service this track needs now (every server service has a current NOT_FOUND, not instrumental,
+ * Genius due) and neither the track nor Genius as a whole is waiting out a failure.
+ */
+export async function server_genius_step(runner: GeniusOnDemand | null, user: AuthUser, track_id: string, lookups: LookupMap, instrumental: boolean, now: Date, deadline_ms: number): Promise<ServerGeniusStep> {
+	if (!runner || !client_services_to_ask(lookups, now, instrumental).includes('GENIUS') || !runner.may_try(track_id)) return { outcome: null, skip_client_genius: false };
+	const outcome = await with_deadline(runner.run(user, track_id), deadline_ms);
+	return { outcome, skip_client_genius: outcome === 'pending' };
 }
