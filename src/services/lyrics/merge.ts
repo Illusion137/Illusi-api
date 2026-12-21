@@ -16,13 +16,27 @@ const SYNC_RANK: Record<SyncType, number> = { SYLLABLE: 3, WORD: 2, LINE: 1, NON
 /** Section labels like `[Verse 1]`, `[Chorus: Artist]`, `[Outro]` — metadata, not sung lyrics. */
 const SECTION_HEADER_RE = /^\s*\[(?:intro|verse|pre-?chorus|post-?chorus|chorus|bridge|outro|hook|refrain|interlude|instrumental|break|solo|skit|part|section|stanza|spoken|ad-?lib|rap|sung|drop|build|tag|coda|produced\b|prod\.?\b)[^\]]*\]\s*$/iu;
 
+/** KuGou's singer labels on a line of their own: `T-Shyne：`, `T-Shyne/Meek Mill：`. */
+const SINGER_LABEL_RE = /^[^：:]{1,40}：\s*$/u;
+/** A section named without brackets, as some plain lyrics do: `Chorus`, `Verse 2:`. */
+const BARE_SECTION_RE = /^\s*(?:intro|verse|pre-?chorus|post-?chorus|chorus|bridge|outro|hook|refrain)(?:\s+\d+)?\s*:?\s*$/iu;
+
+/** A line that labels the lyrics rather than being sung. */
+function is_label_line(text: string): boolean {
+	return SECTION_HEADER_RE.test(text) || SINGER_LABEL_RE.test(text) || BARE_SECTION_RE.test(text);
+}
+
+function is_content_line(text: string): boolean {
+	return text.trim().length > 0 && !is_label_line(text);
+}
+
 const WORD_SPAN_RE = /\[(?:explicit|censored)\]|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|(?:\p{L}[\p{L}\p{N}*#$@•_'’`-]*[\p{L}\p{N}*#$@•_'-]|[\p{L}\p{N}*#$@•_]+)/gu;
 const PURE_MASK_RE = /^(?:[*#$@•_]+|-{3,}|\[(?:explicit|censored)\])$/iu;
 const MASK_CHAR_RE = /[*#$@•]|-{2,}|_{2,}/u;
 /** A word cut off after its first letter to censor it: `b-`. */
 const CUT_OFF_RE = /^\p{L}-$/u;
 const PAREN_ADLIB_RE = /\([^)]+\)/gu;
-const VOCABLE_ADLIB_WORD_RE = /^(?:oh+|ooh+|yeah+|yea+h*|uh+|ay+y*|hey+|la+|na+|mm+|hm+|whoa+|woah+|skrrt+|brr+|ha+|aha+|yuh+)$/iu;
+const VOCABLE_ADLIB_WORD_RE = /^(?:oh+|ooh+|yeah+|yea+h*|uh+|ay+y*|aye+|hey+|la+|na+|mm+|hm+|whoa+|woah+|skrrt+|brr+|ha+|aha+|yuh+)$/iu;
 
 const UNIT_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
 const TEEN_WORDS = ['ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
@@ -185,6 +199,9 @@ const MISSING_APOSTROPHE_CONTRACTIONS: Readonly<Record<string, string>> = {
 	youve: 'you\'ve'
 };
 
+/** A table entry for a lyric word, never an inherited property: `constructor` is a word too. */
+const own = (table: Readonly<Record<string, string>>, word: string): string | undefined => (Object.hasOwn(table, word) ? table[word] : undefined);
+
 interface WordSpan {
 	text: string;
 	start: number;
@@ -222,7 +239,8 @@ export function censored_matches(censored: string, candidate: string): boolean {
 	if (!is_censored_token(censored) || is_censored_token(candidate)) return false;
 	const c_norm = normalize_word(candidate);
 	if (!c_norm) return false;
-	if (PURE_MASK_RE.test(censored)) return !INNOCENT_STOPWORDS.has(c_norm);
+	// `I'm`, `you're`, `don't` are their stopword stems
+	if (PURE_MASK_RE.test(censored)) return !INNOCENT_STOPWORDS.has(c_norm.replace(/(?:n't|'(?:m|re|s|ll|ve|d))$/u, ''));
 
 	const m_norm = normalize_word(censored);
 	const parts = m_norm.split(/[*#$@•]+|-{2,}|_{2,}/u);
@@ -242,6 +260,11 @@ function collapse_repeats(word: string): string {
 	return word.replace(/(\p{L})\1+/gu, '$1');
 }
 
+/** One spelling per vocable: `hmm`/`hm`, `ooh`/`oh`, `woah`/`whoa`, `ayy`/`aye`. */
+function vocable_key(word: string): string {
+	return collapse_repeats(word).replace(/^woah$/u, 'whoa').replace(/^aye$/u, 'ay');
+}
+
 function levenshtein(a: string, b: string): number {
 	if (a === b) return 0;
 	if (a.length === 0) return b.length;
@@ -258,16 +281,30 @@ function levenshtein(a: string, b: string): number {
 	return prev[b.length];
 }
 
+/** Word pairs already scored: line alignment compares every line with every other, so the same pairs come up again and again. */
+const word_similarity_cache = new Map<string, number>();
+
 function word_similarity(a: WordSpan, b: WordSpan): number {
 	if (a.norm === b.norm) return 1;
+	const key = `${a.norm}\n${b.norm}`;
+	let sim = word_similarity_cache.get(key);
+	if (sim === undefined) {
+		if (word_similarity_cache.size >= 200_000) word_similarity_cache.clear();
+		sim = score_word_pair(a, b);
+		word_similarity_cache.set(key, sim);
+	}
+	return sim;
+}
+
+function score_word_pair(a: WordSpan, b: WordSpan): number {
 	if (a.censored && !b.censored) return censored_matches(a.text, b.text) ? 0.9 : 0;
 	if (b.censored && !a.censored) return censored_matches(b.text, a.text) ? 0.9 : 0;
 	if (a.censored && b.censored) return a.norm.startsWith(b.norm.charAt(0)) ? 0.7 : 0.4;
 	const a_plain = a.norm.replace(/'/gu, '');
 	const b_plain = b.norm.replace(/'/gu, '');
 	if (a_plain === b_plain) return 0.95;
-	// `hmm`/`hm`, `ooh`/`oh`, `yeahh`/`yeah`: one vocable however many letters it is held for
-	if (VOCABLE_ADLIB_WORD_RE.test(a_plain) && VOCABLE_ADLIB_WORD_RE.test(b_plain) && collapse_repeats(a_plain) === collapse_repeats(b_plain)) return 0.95;
+	// `hmm`/`hm`, `ooh`/`oh`, `woah`/`whoa`: one vocable however it is spelled or held
+	if (VOCABLE_ADLIB_WORD_RE.test(a_plain) && VOCABLE_ADLIB_WORD_RE.test(b_plain) && vocable_key(a_plain) === vocable_key(b_plain)) return 0.95;
 	const max_len = Math.max(a_plain.length, b_plain.length);
 	if (max_len < 3) return 0;
 	const dist = levenshtein(a_plain, b_plain);
@@ -360,20 +397,45 @@ function word_list_similarity(a: readonly WordSpan[], b: readonly WordSpan[]): n
 	return (2 * dp[m][n]) / (m + n);
 }
 
+/** A line as it is compared: its words, and its words outside parentheses when it has any (null when it has none). */
+interface LineKey {
+	words: WordSpan[];
+	core: WordSpan[] | null;
+}
+
+/**
+ * Words for comparison only: `hey-hey` / `whoa-oh-oh` as their parts, so a source that hyphenates a vocal run matches
+ * one that doesn't, and `c'mon` as `come on`.
+ */
+function comparison_words(text: string): WordSpan[] {
+	return extract_words(text.replace(/\bc['’]?mon\b/giu, 'come on')).flatMap(w => (w.censored || !/\p{L}-\p{L}/u.test(w.text)
+		? [w]
+		: w.text.split('-').filter(Boolean).map(part => ({ ...w, text: part, norm: normalize_word(part) }))));
+}
+
+function line_key(raw: string): LineKey {
+	const text = digits_for_number_words(raw);
+	return { words: comparison_words(text), core: /\([^)]+\)/u.test(text) ? comparison_words(strip_parens(text)) : null };
+}
+
+/** Lines read as one: a source that sings in one line what another splits in two. */
+function join_keys(keys: readonly LineKey[]): LineKey {
+	const has_core = keys.some(k => k.core);
+	return { words: keys.flatMap(k => k.words), core: has_core ? keys.flatMap(k => k.core ?? k.words) : null };
+}
+
+function key_similarity(a: LineKey, b: LineKey): number {
+	const full = word_list_similarity(a.words, b.words);
+	if (full >= 0.8 || (!a.core && !b.core)) return full;
+	const ca = a.core ?? a.words;
+	const cb = b.core ?? b.words;
+	if (ca.length === 0 || cb.length === 0) return full;
+	const core = word_list_similarity(ca, cb);
+	return core > full ? core * 0.95 : full;
+}
+
 function line_similarity(a_raw: string, b_raw: string): number {
-	const a_text = digits_for_number_words(a_raw);
-	const b_text = digits_for_number_words(b_raw);
-	const wa = extract_words(a_text);
-	const wb = extract_words(b_text);
-	const full = word_list_similarity(wa, wb);
-	if (full >= 0.8) return full;
-	const ca = strip_parens(a_text);
-	const cb = strip_parens(b_text);
-	if (ca && cb && (ca !== a_text || cb !== b_text)) {
-		const core = word_list_similarity(extract_words(ca), extract_words(cb));
-		if (core > full) return core * 0.95;
-	}
-	return full;
+	return key_similarity(line_key(a_raw), line_key(b_raw));
 }
 
 function median(values: readonly number[]): number | null {
@@ -383,106 +445,174 @@ function median(values: readonly number[]): number | null {
 	return sorted.length % 2 === 1 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
 }
 
+/**
+ * Base lines matched to a source's lines. Mostly one to one, but one source sings as one line what another splits in
+ * two or three (`…'cause she in a villa` / `Going H.A.M. with tequila`, a hook with its `(Yeah)` on a line of its own).
+ */
+interface LineMatch {
+	base: number;
+	base_len: number;
+	other: number;
+	other_len: number;
+}
+
 interface LineAlignment {
-	/** For each base line index `i`, matched index `j` in `other` (or `-1`). */
-	base_to_other: number[];
+	matches: LineMatch[];
 	/** Estimated `base.start_ms - other.start_ms` offset when both have timings. */
 	offset_ms: number;
 }
 
+/** `[base lines, other lines]` of a match, one to one first. */
+const MATCH_SHAPES: readonly (readonly [number, number])[] = [[1, 1], [1, 2], [2, 1], [1, 3], [3, 1]];
+/** A split costs a little, so a line matches one line rather than two when both read the same. */
+const SPLIT_PENALTY = 0.1;
+/** Each part of a split has to read at least this much like the whole before the split is tried. */
+const SPLIT_PART_MIN = 0.25;
+
+interface AlignContext {
+	base: readonly LyricsLine[];
+	other: readonly LyricsLine[];
+	/** Keys of each run of 1–3 content lines, by run length - 1 then first line (null when a line in it isn't content). */
+	base_runs: (LineKey | null)[][];
+	other_runs: (LineKey | null)[][];
+	/** Similarities already computed, shared by both passes. */
+	sims: Map<number, number>;
+}
+
+function line_runs(lines: readonly LyricsLine[]): (LineKey | null)[][] {
+	const singles = lines.map(l => (is_content_line(l.text) ? line_key(l.text) : null));
+	return [1, 2, 3].map(len => singles.map((_, i) => {
+		const run = singles.slice(i, i + len);
+		if (run.length < len || run.some(k => k === null)) return null;
+		return len === 1 ? run[0] : join_keys(run as LineKey[]);
+	}));
+}
+
+function run_similarity(ctx: AlignContext, shape: number, b: number, o: number): number {
+	const key = (shape * (ctx.base.length + 1) + b) * (ctx.other.length + 1) + o;
+	let sim = ctx.sims.get(key);
+	if (sim !== undefined) return sim;
+	const [bl, ol] = MATCH_SHAPES[shape];
+	const a = ctx.base_runs[bl - 1][b];
+	const c = ctx.other_runs[ol - 1][o];
+	sim = 0;
+	if (a && c) {
+		const parts_fit = shape === 0 || (bl > 1
+			? Array.from({ length: bl }, (_, k) => run_similarity(ctx, 0, b + k, o)).every(s => s >= SPLIT_PART_MIN)
+			: Array.from({ length: ol }, (_, k) => run_similarity(ctx, 0, b, o + k)).every(s => s >= SPLIT_PART_MIN));
+		if (parts_fit) sim = key_similarity(a, c);
+	}
+	ctx.sims.set(key, sim);
+	return sim;
+}
+
 function align_lines(base: readonly LyricsLine[], other: readonly LyricsLine[]): LineAlignment {
-	const N = base.length;
-	const M = other.length;
-	const base_to_other = new Array<number>(N).fill(-1);
-	if (N === 0 || M === 0) return { base_to_other, offset_ms: 0 };
+	if (base.length === 0 || other.length === 0) return { matches: [], offset_ms: 0 };
+	const ctx: AlignContext = { base, other, base_runs: line_runs(base), other_runs: line_runs(other), sims: new Map() };
 
 	// Pass 1: align without timing bias to estimate global clock offset between synced sources
-	const pass1 = run_line_dp(base, other, null);
+	const pass1 = run_line_dp(ctx, null);
 	const deltas: number[] = [];
-	for (let i = 0; i < N; i++) {
-		const j = pass1[i];
-		const bt = base[i].start_ms;
-		const ot = j >= 0 ? other[j].start_ms : null;
+	for (const m of pass1) {
+		const bt = base[m.base].start_ms;
+		const ot = other[m.other].start_ms;
 		if (bt != null && ot != null) deltas.push(bt - ot);
 	}
 	const offset_ms = median(deltas) ?? 0;
-	if (deltas.length < 2) return { base_to_other: pass1, offset_ms };
+	if (deltas.length < 2) return { matches: pass1, offset_ms };
 	// Pass 2: refine alignment using timing proximity (distinguishes repeated choruses)
-	return { base_to_other: run_line_dp(base, other, offset_ms), offset_ms };
+	return { matches: run_line_dp(ctx, offset_ms), offset_ms };
 }
 
-function run_line_dp(base: readonly LyricsLine[], other: readonly LyricsLine[], offset_ms: number | null): number[] {
-	const N = base.length;
-	const M = other.length;
-	const out = new Array<number>(N).fill(-1);
+/** Score of matching the base lines from `b` with the other lines from `o` in `shape`, or null when they don't match. */
+function match_score(ctx: AlignContext, shape: number, b: number, o: number, offset_ms: number | null): number | null {
+	const sim = run_similarity(ctx, shape, b, o);
+	if (sim < 0.45) return null;
+	const [bl, ol] = MATCH_SHAPES[shape];
+	let bonus = 0;
+	const bt = ctx.base[b].start_ms;
+	const ot = ctx.other[o].start_ms;
+	if (offset_ms !== null && bt != null && ot != null) {
+		const diff = Math.abs(bt - (ot + offset_ms));
+		if (diff > 20_000) return null;
+		if (diff < 2500) bonus = 0.25;
+		else if (diff > 15_000) bonus = -0.6;
+	} else {
+		const pos_diff = Math.abs(b / ctx.base.length - o / ctx.other.length);
+		bonus = pos_diff < 0.2 ? 0.05 : 0;
+	}
+	const score = sim * 2 - 0.3 + bonus - SPLIT_PENALTY * (bl + ol - 2);
+	return score > 0 ? score : null;
+}
+
+function run_line_dp(ctx: AlignContext, offset_ms: number | null): LineMatch[] {
+	const N = ctx.base.length;
+	const M = ctx.other.length;
 	const GAP = -0.05;
 	const band = N * M > 250_000 ? Math.max(120, Math.abs(N - M) + 80) : Math.max(N, M);
 
 	const scores = new Float64Array((N + 1) * (M + 1)).fill(-1e9);
-	const trace = new Uint8Array((N + 1) * (M + 1)); // 1: diag, 2: up (skip base), 3: left (skip other)
+	// 0: up (skip a base line), 1: left (skip an other line), 2 + shape: a match
+	const trace = new Uint8Array((N + 1) * (M + 1));
 	const idx = (i: number, j: number) => i * (M + 1) + j;
 
 	scores[0] = 0;
-	for (let i = 1; i <= N; i++) {
-		scores[idx(i, 0)] = i * GAP;
-		trace[idx(i, 0)] = 2;
-	}
+	for (let i = 1; i <= N; i++) scores[idx(i, 0)] = i * GAP;
 	for (let j = 1; j <= M; j++) {
 		scores[idx(0, j)] = j * GAP;
-		trace[idx(0, j)] = 3;
+		trace[idx(0, j)] = 1;
 	}
-
-	const base_non_empty = base.map(l => l.text.trim().length > 0 && !SECTION_HEADER_RE.test(l.text));
-	const other_non_empty = other.map(l => l.text.trim().length > 0 && !SECTION_HEADER_RE.test(l.text));
 
 	for (let i = 1; i <= N; i++) {
 		const center = Math.round((i * M) / N);
 		const j_start = Math.max(1, center - band);
 		const j_end = Math.min(M, center + band);
 		for (let j = j_start; j <= j_end; j++) {
-			let diag = -1e9;
-			if (base_non_empty[i - 1] && other_non_empty[j - 1]) {
-				const sim = line_similarity(base[i - 1].text, other[j - 1].text);
-				if (sim >= 0.45) {
-					let bonus = 0;
-					const bt = base[i - 1].start_ms;
-					const ot = other[j - 1].start_ms;
-					if (offset_ms !== null && bt != null && ot != null) {
-						const diff = Math.abs(bt - (ot + offset_ms));
-						if (diff > 20_000) continue;
-						if (diff < 2500) bonus = 0.25;
-						else if (diff > 15_000) bonus = -0.6;
-					} else {
-						const pos_diff = Math.abs((i - 1) / N - (j - 1) / M);
-						bonus = pos_diff < 0.2 ? 0.05 : 0;
-					}
-					const pair_score = sim * 2 - 0.3 + bonus;
-					if (pair_score > 0) diag = scores[idx(i - 1, j - 1)] + pair_score;
+			let best = -Infinity;
+			let move = 0;
+			for (let shape = 0; shape < MATCH_SHAPES.length; shape++) {
+				const [bl, ol] = MATCH_SHAPES[shape];
+				if (i < bl || j < ol) continue;
+				const prev = scores[idx(i - bl, j - ol)];
+				if (prev <= -1e8) continue;
+				const score = match_score(ctx, shape, i - bl, j - ol, offset_ms);
+				if (score !== null && prev + score > best) {
+					best = prev + score;
+					move = 2 + shape;
 				}
 			}
 			const up = scores[idx(i - 1, j)] + GAP;
 			const left = scores[idx(i, j - 1)] + GAP;
-			const best = Math.max(diag, up, left);
+			if (up > best) {
+				best = up;
+				move = 0;
+			}
+			if (left > best) {
+				best = left;
+				move = 1;
+			}
 			scores[idx(i, j)] = best;
-			trace[idx(i, j)] = best === diag ? 1 : best === up ? 2 : 3;
+			trace[idx(i, j)] = move;
 		}
 	}
 
+	const out: LineMatch[] = [];
 	let i = N;
 	let j = M;
 	while (i > 0 || j > 0) {
 		const t = trace[idx(i, j)];
-		if (t === 1) {
-			out[i - 1] = j - 1;
-			i--;
-			j--;
-		} else if (t === 2 || j === 0) {
+		if (t >= 2) {
+			const [bl, ol] = MATCH_SHAPES[t - 2];
+			i -= bl;
+			j -= ol;
+			out.push({ base: i, base_len: bl, other: j, other_len: ol });
+		} else if ((t === 0 && i > 0) || j === 0) {
 			i--;
 		} else {
 			j--;
 		}
 	}
-	return out;
+	return out.reverse();
 }
 
 /** Aligns words of `other` onto word slots of `base` (returns `other` word index per `base` slot, or `-1`). */
@@ -593,17 +723,18 @@ function choose_best_word(base_word: WordSpan, votes: readonly WordVote[]): stri
 
 		// Check if another candidate in the pool is a known misspelling of this form (or this is a misspelling)
 		const plain = norm.replace(/'/gu, '');
-		if (COMMON_MISSPELLINGS[plain] && groups.has(COMMON_MISSPELLINGS[plain])) {
+		const correction = own(COMMON_MISSPELLINGS, plain);
+		if (correction && groups.has(correction)) {
 			score -= 2.5;
 		}
 		for (const other_norm of norms) {
 			if (other_norm === norm) continue;
 			const other_plain = other_norm.replace(/'/gu, '');
-			if (COMMON_MISSPELLINGS[other_plain] === norm) score += 2.5;
+			if (own(COMMON_MISSPELLINGS, other_plain) === norm) score += 2.5;
 			// Prefer standard contraction over missing-apostrophe form (`don't` > `dont`, `I'm` > `im`), even from a less trusted source
-			if (MISSING_APOSTROPHE_CONTRACTIONS[other_plain]?.toLowerCase() === norm) score += 1;
+			if (own(MISSING_APOSTROPHE_CONTRACTIONS, other_plain)?.toLowerCase() === norm) score += 1;
 		}
-		const contraction = MISSING_APOSTROPHE_CONTRACTIONS[plain]?.toLowerCase();
+		const contraction = own(MISSING_APOSTROPHE_CONTRACTIONS, plain)?.toLowerCase();
 		if (contraction && contraction !== norm && groups.has(contraction)) {
 			score -= 1;
 		}
@@ -625,7 +756,7 @@ function choose_best_word(base_word: WordSpan, votes: readonly WordVote[]): stri
 	let best_surface = '';
 	let best_surface_weight = -1;
 	for (const [surface, weight] of winner.variants) {
-		const bonus = MISSING_APOSTROPHE_CONTRACTIONS[best_norm.replace(/'/gu, '')] === surface ? 0.5 : 0;
+		const bonus = own(MISSING_APOSTROPHE_CONTRACTIONS, best_norm.replace(/'/gu, '')) === surface ? 0.5 : 0;
 		if (weight + bonus > best_surface_weight) {
 			best_surface_weight = weight + bonus;
 			best_surface = surface;
@@ -737,22 +868,53 @@ interface AlignedSourceLine {
 	line: LyricsLine;
 	weight: number;
 	offset_ms: number;
+	/** The source sings this base line and its neighbour as one line: it votes on words only, its adlibs could be either's. */
+	partial?: boolean;
 }
 
-/** Extracts new inline parenthesized adlibs present in `other_text` that aren't in `base_line`. */
-function find_inline_adlibs(base_line: LyricsLine, other_text: string): { position: 'start' | 'end'; text: string }[] {
-	const base_parens = new Set((base_line.text.match(PAREN_ADLIB_RE) ?? []).map(p => normalize_word(p)));
+/** Most of `words` appear, in order, among `among`. */
+function is_sung_in(words: readonly WordSpan[], among: readonly WordSpan[]): boolean {
+	if (words.length === 0 || among.length === 0) return false;
+	let k = 0;
+	let found = 0;
+	for (const w of words) {
+		while (k < among.length && word_similarity(w, among[k]) < 0.7) k++;
+		if (k < among.length) {
+			found++;
+			k++;
+		}
+	}
+	return found / words.length >= 0.75;
+}
+
+/** Adlib text without its parentheses. */
+const adlib_inner = (text: string) => text.replace(/[()]/gu, ' ').trim();
+
+/**
+ * Extracts new inline parenthesized adlibs present in `other_text` that aren't in `base_line`, however a source spells,
+ * cases or censors them: `(now that nigga got a 'fro)` is already there as `(Now that **** got a 'fro)`.
+ */
+function find_inline_adlibs(base_line: LyricsLine, other_text: string, neighbors: readonly string[]): { position: 'start' | 'end'; text: string }[] {
+	const present = [...(base_line.text.match(PAREN_ADLIB_RE) ?? []), ...(base_line.background ? [base_line.background.text] : [])].map(adlib_inner);
 	const bg_norm = base_line.background ? normalize_word(base_line.background.text) : '';
 	const core_base = strip_parens(base_line.text);
 	const core_other = strip_parens(other_text);
 	if (!core_base || !core_other || line_similarity(core_base, core_other) < 0.7) return [];
+	// Base words the source's line has no counterpart for: the base may sing the adlib unbracketed (`…bitches on God`)
+	const base_words = extract_words(core_base);
+	const mapping = align_words(base_words, extract_words(core_other));
+	const unmatched = base_words.filter((_, i) => mapping[i] < 0);
 
 	const trimmed = other_text.trim();
 	const out: { position: 'start' | 'end'; text: string }[] = [];
 	for (const m of trimmed.matchAll(PAREN_ADLIB_RE)) {
 		const adlib = m[0];
 		const norm = normalize_word(adlib);
-		if (base_parens.has(norm)) continue;
+		const inner = adlib_inner(adlib);
+		if (present.some(p => line_similarity(p, inner) >= 0.6)) continue;
+		// The base sings it as a line of its own next to this one
+		if (neighbors.some(n => line_similarity(adlib_inner(n), inner) >= 0.6)) continue;
+		if (is_sung_in(extract_words(inner), unmatched)) continue;
 		if (bg_norm && (bg_norm.includes(norm.slice(1, -1).trim()) || norm.includes(bg_norm.replace(/[()]/gu, '').trim()))) continue;
 		// Only attach leading/trailing inline adlibs cleanly
 		const at_start = m.index === 0;
@@ -846,21 +1008,24 @@ function merge_line_words(base_line: LyricsLine, base_weight: number, aligned: r
 	return apply_word_replacements(base_line, replacements);
 }
 
-function merge_matched_line(base_line: LyricsLine, base_weight: number, aligned: readonly AlignedSourceLine[]): LyricsLine {
+function merge_matched_line(base_line: LyricsLine, base_weight: number, aligned: readonly AlignedSourceLine[], neighbors: readonly string[] = []): LyricsLine {
 	if (aligned.length === 0) return base_line;
 	let merged = merge_line_words(base_line, base_weight, aligned);
 
-	// Merge background vocals and agent
-	const bg = merge_background(merged.background, aligned);
+	// Background vocals, agent and adlibs only from sources whose line is this one alone
+	const whole = aligned.filter(a => !a.partial);
+	if (whole.length === 0) return merged;
+	const bg = merge_background(merged.background, whole);
 	if (bg) merged = { ...merged, background: bg };
 	if (!merged.agent) {
-		const agent = aligned.find(a => a.line.agent)?.line.agent;
+		const agent = whole.find(a => a.line.agent)?.line.agent;
 		if (agent) merged = { ...merged, agent };
 	}
 
-	// Fill inline parenthesized adlibs if missing
-	for (const src of aligned) {
-		for (const adlib of find_inline_adlibs(merged, src.line.text)) {
+	// Fill inline parenthesized adlibs if missing, uncensored copies first so they are the ones kept
+	const censored_words = (text: string) => extract_words(text).filter(w => w.censored).length;
+	for (const src of [...whole].sort((a, b) => censored_words(a.line.text) - censored_words(b.line.text) || b.weight - a.weight)) {
+		for (const adlib of find_inline_adlibs(merged, src.line.text, neighbors)) {
 			if (!merged.segments || merged.segments.length === 0) {
 				merged = {
 					...merged,
@@ -911,10 +1076,10 @@ function shift_line_timing(line: LyricsLine, offset_ms: number): LyricsLine {
 /** True when `candidate_text` is already covered as a split/background part of an adjacent base line. */
 function is_covered_by_neighbor(candidate_text: string, neighbor: LyricsLine | undefined): boolean {
 	if (!neighbor) return false;
-	const cand_words = extract_words(digits_for_number_words(candidate_text));
+	const cand_words = comparison_words(digits_for_number_words(candidate_text));
 	if (cand_words.length === 0) return true;
 	const check_against = (target: string) => {
-		const target_words = extract_words(digits_for_number_words(target));
+		const target_words = comparison_words(digits_for_number_words(target));
 		if (target_words.length === 0) return false;
 		// Check ordered subsequence / high containment inside neighbor
 		let ti = 0;
@@ -931,12 +1096,18 @@ function is_covered_by_neighbor(candidate_text: string, neighbor: LyricsLine | u
 	return check_against(neighbor.text) || (neighbor.background ? check_against(neighbor.background.text) : false);
 }
 
-function is_adlib_gap_line(text: string): boolean {
-	const stripped = strip_parens(text);
-	if (stripped.length === 0) return true;
-	const tokens = stripped.split(/\s+/u).map(t => t.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean);
-	return tokens.length > 0 && tokens.length <= 3 && tokens.every(t => VOCABLE_ADLIB_WORD_RE.test(t));
-}
+/**
+ * Services whose transcriptions are curated (Apple's TTML through BiniLyrics, Unison and lrc.red; Genius). KuGou and
+ * QQ Music are often censored copies without punctuation, and LRCLib takes anyone's upload.
+ */
+const CURATED_SERVICES: ReadonlySet<LyricsService> = new Set<LyricsService>(['BINILYRICS', 'UNISON', 'LRCRED', 'GENIUS', 'USER']);
+
+/** A service's say on adding a line the base lacks; it takes two. Lyrics merged without their services are trusted. */
+const line_trust = (service: LyricsService | undefined): number =>
+	service === undefined || CURATED_SERVICES.has(service) ? 2 : 1;
+
+/** How far past the base's gap for it a source's extra line may be sung (timing differs a little between sources). */
+const GAP_FIT_MS = 500;
 
 interface GapEntry {
 	src_idx: number;
@@ -951,38 +1122,33 @@ function merge_gap_entries(
 	entries: readonly GapEntry[],
 	prev_line: LyricsLine | undefined,
 	next_line: LyricsLine | undefined,
-	synced_base: boolean,
-	total_sources: number
+	synced_base: boolean
 ): LyricsLine[] {
 	if (entries.length === 0) return [];
 	// Group matching extra lines across distinct sources while preserving repeated lines within one source
 	const raw_groups: GapEntry[][] = [];
 	for (const entry of entries) {
 		if (is_covered_by_neighbor(entry.line.text, prev_line) || is_covered_by_neighbor(entry.line.text, next_line)) continue;
+		// The end of one base line and the start of the next, sung as one line
+		if (prev_line && next_line && is_covered_by_neighbor(entry.line.text, { ...next_line, text: `${prev_line.text} ${next_line.text}`, background: undefined })) continue;
 		const existing = raw_groups.find(g => !g.some(x => x.src_idx === entry.src_idx) && line_similarity(g[0].line.text, entry.line.text) >= 0.65);
 		if (existing) existing.push(entry);
 		else raw_groups.push([entry]);
 	}
 	if (raw_groups.length === 0) return [];
 
-	// When 3+ compatible sources cover the song, require >=2 sources to agree on lone non-adlib lines
-	// (while preserving single-source adlibs, user edits, and multi-line non-adlib omitted sections).
-	const non_adlib_src_counts = new Map<number, number>();
-	for (const group of raw_groups) {
-		if (is_adlib_gap_line(group[0].line.text)) continue;
-		for (const entry of group) non_adlib_src_counts.set(entry.src_idx, (non_adlib_src_counts.get(entry.src_idx) ?? 0) + 1);
-	}
-	// A timed line after the base's last one is an outro the other sources stop short of, not one they leave out
-	const is_majority_or_valid_gap = (g: readonly GapEntry[]) =>
-		g.length >= 2
-		|| g.some(e => e.service === 'USER')
-		|| is_adlib_gap_line(g[0].line.text)
-		|| (non_adlib_src_counts.get(g[0].src_idx) ?? 0) >= 2
-		|| (next_line === undefined && synced_base && g.some(e => e.line.start_ms != null));
-	const groups = total_sources >= 3 ? raw_groups.filter(is_majority_or_valid_gap) : raw_groups;
+	// A line the base lacks needs two say-sos: two services (a service's synced and plain rows are one upload), or one
+	// curated service or a user. A timed line after the base's last one is an outro the other sources stop short of.
+	const is_trusted = (g: readonly GapEntry[]) => {
+		const by_service = new Map<string, number>();
+		for (const e of g) by_service.set(e.service ?? '', line_trust(e.service));
+		return [...by_service.values()].reduce((sum, t) => sum + t, 0) >= 2
+			|| (next_line === undefined && synced_base && g.some(e => e.line.start_ms != null));
+	};
+	const groups = raw_groups.filter(is_trusted);
 	if (groups.length === 0) return [];
 
-	const merged_lines = groups.map((group) => {
+	const grouped_lines = groups.map((group) => {
 		// Pick richest timing version as group base
 		const sorted = [...group].sort((a, b) => {
 			const sa = SYNC_RANK[a.line.segments?.length ? 'WORD' : a.line.start_ms != null ? 'LINE' : 'NONE'];
@@ -996,7 +1162,7 @@ function merge_gap_entries(
 	});
 
 	if (!synced_base) {
-		return merged_lines.map(l => ({ text: l.text, start_ms: null, end_ms: null, ...(l.agent ? { agent: l.agent } : {}), ...(l.background ? { background: { text: l.background.text, start_ms: null, end_ms: null } } : {}) }));
+		return grouped_lines.map(l => ({ text: l.text, start_ms: null, end_ms: null, ...(l.agent ? { agent: l.agent } : {}), ...(l.background ? { background: { text: l.background.text, start_ms: null, end_ms: null } } : {}) }));
 	}
 
 	// Ensure all inserted lines have monotonic timestamps fitting between prev_line and next_line
@@ -1004,6 +1170,17 @@ function merge_gap_entries(
 	// Overlapping base lines (layered vocals) end after the next one starts: the next start is the floor then
 	const prev_end_raw = prev_line ? (prev_line.end_ms ?? prev_line.start_ms) : null;
 	const prev_end = prev_end_raw != null && next_start != null ? Math.min(prev_end_raw, next_start) : prev_end_raw;
+	// A line the base has no time for isn't in the base's version of the song (a verse its edit cuts): a timed one is
+	// sung mostly between its neighbours, and untimed ones need a second each between them
+	const fits = (l: LyricsLine) => {
+		if (l.start_ms == null) return true;
+		const mid = l.end_ms == null ? l.start_ms : (l.start_ms + l.end_ms) / 2;
+		return (prev_end == null || mid >= prev_end - GAP_FIT_MS) && (next_start == null || mid <= next_start + GAP_FIT_MS);
+	};
+	const untimed = grouped_lines.filter(l => l.start_ms == null).length;
+	const room = prev_end != null && next_start != null ? next_start - prev_end : Infinity;
+	const merged_lines = grouped_lines.filter(l => fits(l) && (l.start_ms != null || room >= untimed * 1000));
+	if (merged_lines.length === 0) return [];
 	const n = merged_lines.length;
 	const slot_start = prev_end ?? Math.max(0, (next_start ?? 0) - n * 2000);
 	const slot_end = next_start ?? (slot_start + n * 2000);
@@ -1037,12 +1214,32 @@ function merge_songwriters(sources: readonly ParsedLyrics[]): string[] | undefin
 	return out.length > 0 ? out : undefined;
 }
 
+/** Apple's TTML (through BiniLyrics, Unison and lrc.red): transcribed against the audio, word by word. */
+const TTML_SERVICES: ReadonlySet<LyricsService> = new Set<LyricsService>(['BINILYRICS', 'UNISON', 'LRCRED']);
+
 /**
- * How much a source's words count: word-synced lyrics (Apple's TTML, mostly) are transcribed with more care, so one
- * counts as two line-synced or plain copies; a user's own edit outweighs any of them.
+ * How much a source's words count: Apple's TTML counts as two copies from anywhere else; a user's own edit outweighs
+ * any of them. Lyrics merged without their services count word-synced ones double.
  */
-const service_weight = (service: LyricsService | undefined, sync_type: SyncType): number =>
-	service === 'USER' ? 3 : SYNC_RANK[sync_type] >= SYNC_RANK.WORD ? 2 : 1;
+const service_weight = (service: LyricsService | undefined, sync_type: SyncType): number => {
+	if (service === 'USER') return 3;
+	if (service !== undefined) return TTML_SERVICES.has(service) ? 2 : 1;
+	return SYNC_RANK[sync_type] >= SYNC_RANK.WORD ? 2 : 1;
+};
+
+/** Lines a source splits where the base sings one, read as one line. */
+function join_lines(lines: readonly LyricsLine[]): LyricsLine {
+	if (lines.length === 1) return lines[0];
+	const background = lines.find(l => l.background)?.background;
+	const agent = lines.find(l => l.agent)?.agent;
+	return {
+		text: lines.map(l => l.text.trim()).join(' '),
+		start_ms: lines[0].start_ms,
+		end_ms: lines.at(-1)!.end_ms,
+		...(agent ? { agent } : {}),
+		...(background ? { background } : {})
+	};
+}
 
 function merge_with_base(
 	base: { parsed: ParsedLyrics; service?: LyricsService },
@@ -1050,10 +1247,12 @@ function merge_with_base(
 ): ParsedLyrics {
 	if (others.length === 0) return base.parsed;
 
-	const base_lines = base.parsed.lines;
+	// KuGou's `Singer：` lines and a bare `Chorus` aren't sung, and the other sources have nothing to match them with
+	const base_lines = base.parsed.lines.filter(l => !SINGER_LABEL_RE.test(l.text) && !BARE_SECTION_RE.test(l.text));
 	const synced_base = base.parsed.sync_type !== 'NONE';
+	// A service's rows share one vote: LRCLib's synced and plain lyrics are mostly one upload
+	const rows_of = (service: LyricsService | undefined) => (service === undefined ? 1 : [base, ...others].filter(s => s.service === service).length);
 	const base_has_headers = base_lines.some(l => SECTION_HEADER_RE.test(l.text));
-	const total_sources = 1 + others.length;
 
 	// Per-base-line aligned sources, and per-gap extra lines (gap i is before base_lines[i]; gap N is trailing)
 	const aligned_per_line: AlignedSourceLine[][] = base_lines.map(() => []);
@@ -1061,39 +1260,40 @@ function merge_with_base(
 
 	for (let src_idx = 0; src_idx < others.length; src_idx++) {
 		const src = others[src_idx];
-		const weight = src.weight ?? service_weight(src.service, src.parsed.sync_type);
-		const alignment = align_lines(base_lines, src.parsed.lines);
-		const matched_other = new Set<number>();
+		const weight = src.weight ?? service_weight(src.service, src.parsed.sync_type) / rows_of(src.service);
+		const { matches, offset_ms } = align_lines(base_lines, src.parsed.lines);
+		// The last base line each matched source line belongs to
+		const other_to_base = new Map<number, number>();
 
-		for (let i = 0; i < base_lines.length; i++) {
-			const j = alignment.base_to_other[i];
-			if (j >= 0) {
-				matched_other.add(j);
-				aligned_per_line[i].push({ line: src.parsed.lines[j], weight, offset_ms: alignment.offset_ms });
+		for (const m of matches) {
+			const lines = src.parsed.lines.slice(m.other, m.other + m.other_len);
+			for (let k = 0; k < m.other_len; k++) other_to_base.set(m.other + k, m.base + m.base_len - 1);
+			for (let k = 0; k < m.base_len; k++) {
+				aligned_per_line[m.base + k].push({ line: join_lines(lines), weight, offset_ms, ...(m.base_len > 1 ? { partial: true } : {}) });
 			}
 		}
 
-		// Collect unmatched non-empty, non-header lines into the corresponding gap
+		// Collect unmatched sung lines into the corresponding gap
 		let last_base_idx = -1;
 		for (let j = 0; j < src.parsed.lines.length; j++) {
-			if (matched_other.has(j)) {
-				// Advance last_base_idx to the base line that matched j
-				const b_idx = alignment.base_to_other.indexOf(j, last_base_idx + 1);
-				if (b_idx >= 0) last_base_idx = b_idx;
+			const b_idx = other_to_base.get(j);
+			if (b_idx !== undefined) {
+				last_base_idx = b_idx;
 				continue;
 			}
 			const candidate_line = src.parsed.lines[j];
 			if (candidate_line.text.trim().length === 0) continue;
-			if (!base_has_headers && SECTION_HEADER_RE.test(candidate_line.text)) continue;
-			gaps[last_base_idx + 1].push({ src_idx, line: candidate_line, weight, offset_ms: alignment.offset_ms, service: src.service });
+			if (is_label_line(candidate_line.text) && !(base_has_headers && SECTION_HEADER_RE.test(candidate_line.text))) continue;
+			gaps[last_base_idx + 1].push({ src_idx, line: candidate_line, weight, offset_ms, service: src.service });
 		}
 	}
 
-	const base_weight = service_weight(base.service, base.parsed.sync_type);
+	const base_weight = service_weight(base.service, base.parsed.sync_type) / rows_of(base.service);
 	const merged_lines: LyricsLine[] = [];
 	for (let i = 0; i < base_lines.length; i++) {
-		merged_lines.push(...merge_gap_entries(gaps[i], i > 0 ? merged_lines.at(-1) : undefined, base_lines[i], synced_base, total_sources));
-		let line = merge_matched_line(base_lines[i], base_weight, aligned_per_line[i]);
+		merged_lines.push(...merge_gap_entries(gaps[i], i > 0 ? merged_lines.at(-1) : undefined, base_lines[i], synced_base));
+		const neighbors = [i > 0 ? base_lines[i - 1] : undefined, base_lines.at(i + 1)].flatMap(l => (l ? [l.text] : []));
+		let line = merge_matched_line(base_lines[i], base_weight, aligned_per_line[i], neighbors);
 		// A source's inline `(no shit)` that the base sings as its own next line is not a background vocal too
 		const next = base_lines.at(i + 1);
 		if (line.background && !base_lines[i].background && next && line_similarity(line.background.text.replace(/[()]/gu, ''), next.text) >= 0.8) {
@@ -1102,7 +1302,7 @@ function merge_with_base(
 		}
 		merged_lines.push(line);
 	}
-	merged_lines.push(...merge_gap_entries(gaps[base_lines.length], merged_lines.at(-1), undefined, synced_base, total_sources));
+	merged_lines.push(...merge_gap_entries(gaps[base_lines.length], merged_lines.at(-1), undefined, synced_base));
 
 	const songwriters = merge_songwriters([base.parsed, ...others.map(o => o.parsed)]);
 	return {
@@ -1134,12 +1334,15 @@ function pick_level_consensus<T extends MergeCandidate>(level: readonly T[], all
 }
 
 function pick_consensus_base<T extends MergeCandidate>(ranked: readonly T[]): T {
-	const levels: T[][] = [];
+	const by_sync: T[][] = [];
 	for (const c of ranked) {
-		const last = levels.at(-1);
+		const last = by_sync.at(-1);
 		if (last?.[0].sync_type === c.sync_type) last.push(c);
-		else levels.push([c]);
+		else by_sync.push([c]);
 	}
+	// At the same sync, a curated transcription (or a user's) is the base before a copy KuGou censored and stripped
+	const is_curated = (c: T) => CURATED_SERVICES.has(c.service);
+	const levels = by_sync.flatMap(level => [level.filter(is_curated), level.filter(c => !is_curated(c))]).filter(level => level.length > 0);
 
 	for (const level of levels) {
 		const candidate = pick_level_consensus(level, ranked);

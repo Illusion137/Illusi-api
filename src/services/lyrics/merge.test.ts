@@ -332,7 +332,7 @@ describe('merge_lyrics_candidates', () => {
 			[30_000, 33_000, 'Chorus line one'],
 			[33_000, 36_000, 'Chorus line two']
 		]);
-		// 2000ms earlier, plus a bridge before the second chorus
+		// 2000ms earlier, plus a bridge before the second chorus, from a curated source
 		const b = line_synced([
 			[8_000, 11_000, 'Chorus line one'],
 			[11_000, 14_000, 'Chorus line two'],
@@ -340,7 +340,7 @@ describe('merge_lyrics_candidates', () => {
 			[28_000, 31_000, 'Chorus line one'],
 			[31_000, 34_000, 'Chorus line two']
 		]);
-		const res = merge_lyrics_candidates([cand(1, 'QQMUSIC', a, 2), cand(2, 'LRCLIB', b, 1)])!;
+		const res = merge_lyrics_candidates([cand(1, 'BINILYRICS', a, 2), cand(2, 'UNISON', b, 1)])!;
 		expect(res.merged.lines).toEqual([
 			{ text: 'Chorus line one', start_ms: 10_000, end_ms: 13_000 },
 			{ text: 'Chorus line two', start_ms: 13_000, end_ms: 16_000 },
@@ -373,8 +373,188 @@ describe('merge_lyrics_candidates', () => {
 		const a = plain(['晴天的雨下不停', '我在这里等你']);
 		const b = plain(['晴天的雨下不停', '风吹过窗台', '我在这里等你']);
 		expect(is_same_song(a, b)).toBe(true);
-		const res = merge_lyrics_candidates([cand(1, 'QQMUSIC', a, 2), cand(2, 'KUGOU', b, 1)])!;
+		const res = merge_lyrics_candidates([cand(1, 'QQMUSIC', a, 2), cand(2, 'KUGOU', b, 1), cand(3, 'LRCLIB', b, 1)])!;
 		expect(res.merged.lines.map(l => l.text)).toEqual(['晴天的雨下不停', '风吹过窗台', '我在这里等你']);
+	});
+});
+
+describe('merge_lyrics_candidates on real songs', () => {
+	const timed_words = (entries: [number, number, string][]) => word_synced(entries.map(([start, end, text]) => {
+		const parts = text.split(' ');
+		const step = (end - start) / parts.length;
+		return [start, end, parts.map((w, i) => [i + 1 < parts.length ? `${w} ` : w, Math.round(start + i * step), Math.round(start + (i + 1) * step)] as [string, number, number])];
+	}));
+
+	it('LELO\'s Groundhog Day: Apple is the base, uncensored, without LRCLib\'s lone misheard lines and adlibs', () => {
+		const apple = line_synced([
+			[8442, 10442, 'Ayy'],
+			[10442, 12642, '(Shogun is the man)'],
+			[12642, 15443, '**** die young, I don\'t want a job'],
+			[21091, 24690, 'Ayy, I ain\'t fail yet, but I don\'t wanna try'],
+			[24690, 25492, '(Shogun is the man)'],
+			[133086, 134686, 'I\'m still that ****, baby'],
+			[134686, 139437, 'Ayy, it feel like Groundhog Day, different morning, same shit, ayy'],
+			[139437, 141686, 'Don\'t I treat you good? Don\'t I treat you good? (Ayy, ayy)'],
+			[144735, 151185, 'Ayy, ayy, ayy, ayy'],
+			[169570, 171931, 'Ayy'],
+			[171931, 173281, 'New Detroit, ****']
+		]);
+		const lrclib = line_synced([
+			[8560, 10550, 'Ayy'],
+			[10550, 12430, '(Shogun is the man)'],
+			[12430, 15350, 'Niggas die young, I don\'t want a job'],
+			[20790, 24640, 'Ayy, I ain\'t fail yet, but I don\'t wanna try'],
+			[24640, 25600, '(Shogun is the man)'],
+			[133260, 134990, 'I\'m still that nigga, baby'],
+			[134990, 139470, 'Ayy, it feel like Groundhog Day, different morning, same shit, ayy'],
+			[139470, 141890, 'Don\'t I treat you good? Don\'t I treat you good? (Ayy, ayy)'],
+			[145050, 151300, 'Ayy, ayy, ayy, ayy'],
+			[169520, 170430, 'Ayy'],
+			[170430, null, '']
+		]);
+		const lrclib_plain = plain([
+			'Ayy',
+			'Shogunn is the master',
+			'Niggas die young, I don\'t wanna drive',
+			'I ain\'t fail yet, but I wanna try (Shogunn is the master)',
+			'Ayy, I\'m still that nigga, baby',
+			'Ayy, it feel like Groundhog Day, different morning, same shit',
+			'Ayy, I\'m not shit you get',
+			'I\'m not shit you get (Ayy)',
+			'I\'m not shit you get (Ayy)',
+			'I\'m not shit you get (Ayy, ayy, ayy, ayy)',
+			'Ayy',
+			'Who you tryin\', nigga?'
+		]);
+		const genius = plain([
+			'[Verse]',
+			'Ayy',
+			'(Shogun is the man)',
+			'Niggas die young, I don\'t want a job',
+			'Ayy, I ain\'t fail yet, but I don\'t wanna try',
+			'',
+			'[Verse 1]',
+			'(Shogun is the man)',
+			'[Bridge]',
+			'I\'m still that nigga, baby',
+			'Ayy, it feel like Groundhog Day, different morning, same shit, ayy',
+			'Don\'t I treat you good? Don\'t I treat you good? (Ayy, ayy)',
+			'Ayy, ayy, ayy, ayy',
+			'',
+			'[Outro]',
+			'Ayy',
+			'New Detroit, nigga'
+		]);
+
+		const res = merge_lyrics_candidates([cand(1, 'BINILYRICS', apple), cand(2, 'LRCLIB', lrclib), cand(3, 'LRCLIB', lrclib_plain), cand(4, 'GENIUS', genius)])!;
+		expect(res.base.service).toBe('BINILYRICS');
+		expect(res.merged.lines).toEqual(apple.lines.map(l => ({ ...l, text: l.text.replace(/^\*\*\*\* die/u, 'Niggas die').replace(/\*\*\*\*/u, 'nigga') })));
+	});
+
+	it('Young Thug\'s That Go!: lines one source splits and another joins match up, without KuGou\'s singer labels', () => {
+		// KuGou is the only word-synced copy: censored, unpunctuated, split where Apple and LRCLib aren't
+		const kugou = timed_words([
+			[46545, 48610, 'I know that n***a wanna kill her \'cause she in a villa'],
+			[48610, 49612, 'Going H.A.M. with tequila'],
+			[79120, 79399, 'T-Shyne：'],
+			[79400, 80700, 'Rolls-Royce truck with the freak of the week'],
+			[154669, 157627, 'Everything else you speakin\' about might get your a*s whooped like a paddle']
+		]);
+		const apple = line_synced([
+			[46596, 49175, 'I know that **** wanna kill her \'cause she in a villa, going H.A.M. with tequila'],
+			[79100, 80700, 'Rolls-Royce truck with the freak of the week'],
+			[154656, 157576, 'Everything else you speakin\' about might get your **** whooped like a paddle (Slatt)']
+		]);
+		const lrclib = line_synced([
+			[46400, 48010, 'I know that nigga wanna kill her'],
+			[48010, 49420, '\'Cause she in a villa, going HAM with Tequila'],
+			[79100, 80600, 'Rolls-Royce truck with the freak of the week'],
+			[154550, 156350, 'Everything else you speakin\' about'],
+			[156350, 157950, 'Might get your ass whooped like a paddle (slatt)']
+		]);
+
+		const res = merge_lyrics_candidates([cand(1, 'KUGOU', kugou), cand(2, 'BINILYRICS', apple), cand(3, 'LRCLIB', lrclib)])!;
+		expect(res.base.service).toBe('KUGOU');
+		expect(res.merged.lines.map(l => l.text)).toEqual([
+			'I know that nigga wanna kill her \'cause she in a villa',
+			'Going H.A.M. with tequila',
+			'Rolls-Royce truck with the freak of the week',
+			'Everything else you speakin\' about might get your ass whooped like a paddle'
+		]);
+		expect(res.merged.lines[3].background?.text).toBe('(Slatt)');
+	});
+
+	it('keeps one copy of an inline adlib however each source spells or censors it, and none the line already sings', () => {
+		// Everywhere I Go: LRCLib's adlib lowercase and uncensored, Apple's capitalized and censored
+		const apple = line_synced([[22580, 25700, 'That **** had dreads, now he got a mini \'fro (Now that **** got a \'fro)']]);
+		const lrclib = line_synced([[22580, 25700, 'That nigga had dreads, now he got a mini \'fro (now that nigga got a \'fro)']]);
+		const res = merge_lyrics_candidates([cand(1, 'BINILYRICS', apple), cand(2, 'LRCLIB', lrclib)])!;
+		expect(res.merged.lines.map(l => l.text)).toEqual(['That nigga had dreads, now he got a mini \'fro (Now that nigga got a \'fro)']);
+
+		// Hoes Come Easy: KuGou sings `on God` unbracketed, LRCLib brackets it
+		const kugou = timed_words([[41900, 44000, 'Lot of bitches on God']]);
+		const lrclib_bracketed = line_synced([[41800, 44000, 'Lot of bitches (on God)']]);
+		const bracketed = merge_lyrics_candidates([cand(1, 'KUGOU', kugou), cand(2, 'LRCLIB', lrclib_bracketed)])!;
+		expect(bracketed.merged.lines[0].text).toBe('Lot of bitches on God');
+		expect(bracketed.merged.lines[0].background).toBeUndefined();
+	});
+
+	it('drops timed extra lines the base has no time for: a verse its version of the song doesn\'t have', () => {
+		// Tonight: KuGou and LRCLib repeat a verse where Apple's edit goes straight on
+		const apple = line_synced([
+			[66763, 69954, 'Talk later, that\'s why I\'m going tonight'],
+			[73551, 76709, 'Talk later, that\'s why you\'re going tonight'],
+			[87125, 90285, 'Talk later, that\'s why I\'m going tonight'],
+			[90285, 94254, 'Your sex on fire, that\'s where we\'re going tonight'],
+			[94161, 96268, 'I know I\'m your obsession'],
+			[96460, 100465, 'Are you sensing the sexual tension?']
+		]);
+		const kugou = line_synced([
+			[66720, 69690, 'Talk later that\'s why I\'m goin\' tonight'],
+			[73710, 76050, 'Talk later that\'s why I\'m goin\' tonight'],
+			[87120, 89580, 'Talk later that\'s why I\'m goin\' tonight'],
+			[90270, 93930, 'Your sex on fire that\'s why I like goin\' tonight'],
+			[94020, 96540, 'I waited all this time now I guess this time I can hold ya'],
+			[97470, 99600, 'A million things I can say but baby I\'ll wait some longer']
+		]);
+		const lrclib = line_synced([
+			[66450, 69640, 'Talk later, that\'s why I\'m going tonight'],
+			[73280, 76550, 'Talk later, that\'s why you\'re going tonight (it\'s like what?)'],
+			[86850, 89990, 'Talk later, that\'s why you\'re going tonight (it\'s like what?)'],
+			[89990, 93950, 'Your sex on fire, that\'s where we\'re going tonight'],
+			[93950, 96940, 'I waited all this time, now I guess this time I can hold ya (like what?)'],
+			[96940, 100340, 'A million things I can say, but baby, I\'ll wait some longer (come on, hold on, wait)']
+		]);
+		const res = merge_lyrics_candidates([cand(1, 'BINILYRICS', apple), cand(2, 'KUGOU', kugou), cand(3, 'LRCLIB', lrclib)])!;
+		// LRCLib's `(it's like what?)` adlibs are welcome; its verse isn't
+		expect(res.merged.lines.map(l => l.text.replace(/ \(.*\)$/u, ''))).toEqual(apple.lines.map(l => l.text));
+	});
+
+	it('matches a vocal run however it is hyphenated, so a curated copy adds no second one', () => {
+		// Runaround Sue: Apple's plain `(Hey, hey) Woah` is LRCLib's `Hey-hey (whoa-oh-oh-oh-oh)`
+		const lrclib = line_synced([
+			[17000, 22100, 'With every single guy in town'],
+			[22100, 24500, 'Hey-hey (whoa-oh-oh-oh-oh)'],
+			[24500, 27900, 'Wam-bi-le-le, hey-hey (whoa-oh-oh-oh-oh)'],
+			[46600, 51000, 'I should have known it from the very start']
+		]);
+		const apple = plain(['With every single guy in town', '(Hey, hey) Woah', '(Hey, hey) Woah', 'Yeah, I should have known it from the very start']);
+		const res = merge_lyrics_candidates([cand(1, 'LRCLIB', lrclib), cand(2, 'BINILYRICS', apple)])!;
+		expect(res.merged.lines.map(l => l.text)).toEqual(lrclib.lines.map(l => l.text));
+	});
+
+	it('takes words that are also names of object properties, like constructor', () => {
+		const a = line_synced([[1000, 3000, 'You the constructor of my heart']]);
+		const b = plain(['You the constructor of my heart']);
+		const c = plain(['You the constructer of my heart']);
+		const res = merge_lyrics_candidates([cand(1, 'LRCLIB', a), cand(2, 'GENIUS', b), cand(3, 'KUGOU', c)])!;
+		expect(res.merged.lines[0].text).toBe('You the constructor of my heart');
+	});
+
+	it('never uncensors a mask into a contraction', () => {
+		expect(censored_matches('****', 'I\'m')).toBe(false);
+		expect(censored_matches('****', 'don\'t')).toBe(false);
+		expect(censored_matches('****', 'nigga\'s')).toBe(true);
 	});
 });
 
@@ -495,7 +675,7 @@ describe('merge_lyrics (incremental fill-in)', () => {
 		expect(res.merged.lines[0].text).toBe('im walking out here');
 	});
 
-	it('filters single-source non-adlib stray lines when 3+ sources agree while keeping adlibs', () => {
+	it('adds a line the base lacks only when two services or a curated one have it', () => {
 		const a = line_synced([
 			[1000, 3000, 'First chorus line'],
 			[5000, 7000, 'Second chorus line']
@@ -516,11 +696,18 @@ describe('merge_lyrics (incremental fill-in)', () => {
 			cand(2, 'KUGOU', b, 2),
 			cand(3, 'LRCLIB', c, 1)
 		])!;
+		expect(res.merged.lines.map(l => l.text)).toEqual(['First chorus line', 'Second chorus line']);
 
-		expect(res.merged.lines.map(l => l.text)).toEqual([
-			'First chorus line',
-			'(Yeah, yeah)',
-			'Second chorus line'
-		]);
+		// LRCLib's plain copy of its own upload is no second say; Apple's is
+		const c_plain = plain(c.lines.map(l => l.text));
+		const with_own_copy = merge_lyrics_candidates([cand(1, 'QQMUSIC', a, 3), cand(2, 'KUGOU', b, 2), cand(3, 'LRCLIB', c, 1), cand(4, 'LRCLIB', c_plain, 1)])!;
+		expect(with_own_copy.merged.lines.map(l => l.text)).toEqual(['First chorus line', 'Second chorus line']);
+		const with_apple = merge_lyrics_candidates([
+			cand(1, 'QQMUSIC', a, 3),
+			cand(2, 'KUGOU', b, 2),
+			cand(3, 'LRCLIB', c, 1),
+			cand(4, 'BINILYRICS', plain(['First chorus line', '(Yeah, yeah)', 'Second chorus line']), 1)
+		])!;
+		expect(with_apple.merged.lines.map(l => l.text)).toEqual(['First chorus line', '(Yeah, yeah)', 'Second chorus line']);
 	});
 });
