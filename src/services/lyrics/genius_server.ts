@@ -292,9 +292,11 @@ let instance: GeniusOnDemand | null = null;
 
 function curl_transport(): Genius.GeniusFetch | null {
 	if (!config.GENIUS_CURL_BIN) return null;
-	const curl = genius_curl_transport({ binary: config.GENIUS_CURL_BIN, target: config.GENIUS_CURL_TARGET, timeout_ms: config.GENIUS_CURL_TIMEOUT_MS });
+	const curl = genius_curl_transport({ binary: config.GENIUS_CURL_BIN, target: config.GENIUS_CURL_TARGET, timeout_ms: config.GENIUS_CURL_TIMEOUT_MS, proxy: config.GENIUS_PROXY });
+	// The proxy URL carries its password; only its host is logged.
+	const via = config.GENIUS_PROXY ? ` via proxy ${URL.parse(config.GENIUS_PROXY)?.host ?? '(unparsable)'}` : '';
 	curl.probe().then(
-		version => log.info(`server Genius through ${version} (--impersonate ${config.GENIUS_CURL_TARGET})${config.GENIUS_BROWSER_URL ? ', browser sidecar as fallback' : ''}`),
+		version => log.info(`server Genius through ${version} (--impersonate ${config.GENIUS_CURL_TARGET})${via}${config.GENIUS_BROWSER_URL ? ', browser sidecar as fallback' : ''}`),
 		(err: unknown) => log.error(`curl-impersonate is unusable${config.GENIUS_BROWSER_URL ? '; only the browser sidecar will answer' : ''}`, err)
 	);
 	return curl;

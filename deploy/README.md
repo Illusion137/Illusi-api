@@ -145,8 +145,20 @@ Dockerfile), checksum-verified per architecture (amd64 and arm64), stripped to ~
 `server Genius through curl 8.23.0-IMPERSONATE ...` on its first lookup, or `curl-impersonate is unusable` if the
 binary can't run. A challenge is logged as `Genius challenged curl-impersonate`.
 
-Cloudflare's verdict also depends on the server's IP reputation: in tests, curl-impersonate passed from the staging
-Pi and was challenged from another residential IP. Watch for those warnings after the first deploy.
+Cloudflare's verdict also depends on the server's IP reputation: curl-impersonate passes from the staging Pi's home
+connection, but the VPS's datacenter IPs (IPv4 and IPv6) are challenged whatever the client, even plain curl. So
+production sends Genius through the Pi: `genius-proxy.service` on the Pi runs
+[microsocks](https://github.com/rofl0r/microsocks) bound to the Pi's tailnet address only (`100.125.1.22:1080`), with
+a user and password from `/etc/genius-proxy.env` (root-only), and restarts until tailscaled has that address after
+boot. The VPS (and its containers, through the host's tailnet route) reaches it over Tailscale. In the VPS's `.env`:
+
+```sh
+GENIUS_PROXY=socks5h://illusi:<PROXY_PASS from the Pi's /etc/genius-proxy.env>@100.125.1.22:1080
+```
+
+`socks5h` resolves genius.com on the Pi. The TLS session is still curl-impersonate's own, end to end; the Pi only
+relays bytes. The API's startup line names the proxy host (never its password). When the Pi or its connection is
+down, lookups fail and back off like any other failure. Watch for those warnings after a deploy.
 
 Bumping curl-impersonate: change `CURL_IMPERSONATE_VERSION` and both `CURL_IMPERSONATE_SHA256_*` build args (the
 `digest` of the `curl-impersonate-<v>.{x86_64,aarch64}-linux-gnu.tar.gz` release assets), and `GENIUS_CURL_TARGET` if

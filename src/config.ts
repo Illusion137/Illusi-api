@@ -162,6 +162,11 @@ const schema = z.object({
 	/** One curl request, connecting included. */
 	GENIUS_CURL_TIMEOUT_MS: num(20_000),
 	/**
+	 * curl `--proxy` for Genius, e.g. socks5h://user:pass@<pi tailnet ip>:1080: Cloudflare challenges the VPS's datacenter
+	 * IPs whatever the client, so production goes out through the staging Pi's home connection. Empty connects directly.
+	 */
+	GENIUS_PROXY: z.string().trim().default(''),
+	/**
 	 * The browser sidecar (browser/), optional: the transport when there's no curl, otherwise the fallback for a request
 	 * curl-impersonate got challenged on or couldn't make.
 	 */
