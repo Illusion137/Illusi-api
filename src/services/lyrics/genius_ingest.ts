@@ -121,7 +121,20 @@ export interface GeniusIngestBody {
 export async function ingest_genius(tx: Tx, user: AuthUser, body: GeniusIngestBody, events: PendingEvents): Promise<GeniusIngestResult> {
 	if (body.token === undefined && body.result === 'NOT_FOUND') throw new HttpError(400, 'result: "NOT_FOUND" needs an action token');
 	const jti = body.token === undefined ? null : (await consume_action_token(tx, user, body.token, 'CHECK_GENIUS', body.track_id)).jti;
-	const track_id = await resolve_redirect(tx, body.track_id);
+	return apply_genius(tx, user, jti, body.track_id, body.result === 'NOT_FOUND' ? 'NOT_FOUND' : body.preloaded_state, events);
+}
+
+/**
+ * The server's own on-demand Genius lookup (genius_server.ts), on behalf of `user`: the same matching and storing as
+ * a client's `POST /ingest/genius`, without an action token.
+ */
+export async function ingest_genius_server(tx: Tx, user: AuthUser, track_id: string, result: unknown, events: PendingEvents): Promise<GeniusIngestResult> {
+	return apply_genius(tx, user, null, track_id, result, events);
+}
+
+/** `result` is a page's `preloaded_state`, or `'NOT_FOUND'`. */
+async function apply_genius(tx: Tx, user: AuthUser, jti: string | null, requested_id: string, result: unknown, events: PendingEvents): Promise<GeniusIngestResult> {
+	const track_id = await resolve_redirect(tx, requested_id);
 	const ctx = await load_track_context(tx, track_id);
 	if (!ctx) throw new HttpError(404, 'track not found');
 	const prov = new ProvenanceLog('genius', user.id, jti);
@@ -131,13 +144,13 @@ export async function ingest_genius(tx: Tx, user: AuthUser, body: GeniusIngestBo
 		prov.touch('track_lyrics_lookups_table', `${track_id}:GENIUS`, ['status']);
 	};
 
-	if (body.result === 'NOT_FOUND') {
+	if (result === 'NOT_FOUND') {
 		await record('NOT_FOUND');
 		await prov.write(tx);
 		return { kind: 'not_found', track_id };
 	}
 
-	const ex = extract_genius_payload(body.preloaded_state);
+	const ex = extract_genius_payload(result);
 	if ('error' in ex) throw new HttpError(400, ex.error);
 
 	// Genius entities are stored even when the match fails; only the links depend on it.

@@ -1,0 +1,11 @@
+{
+  "name": "illusi-browser",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Headful Chromium sidecar for Cloudflare-challenged on-demand lookups (Genius)",
+  "type": "module",
+  "main": "server.mjs",
+  "dependencies": {
+    "patchright-core": "1.64.3"
+  }
+}
