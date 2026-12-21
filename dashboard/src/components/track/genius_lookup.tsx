@@ -16,7 +16,7 @@ const OUTCOMES: Record<string, string> = {
 	pending: 'Still looking; it stores in the background'
 };
 
-/** Runs the server's Genius lookup for this track now, through the browser sidecar (off without GENIUS_BROWSER_URL). */
+/** Runs the server's Genius lookup for this track now (curl-impersonate, or the browser sidecar; 409 when server Genius is off). */
 export function GeniusLookup({ track_id }: { track_id: string }) {
 	const router = useRouter();
 	const [busy, set_busy] = useState(false);

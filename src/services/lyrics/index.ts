@@ -12,7 +12,7 @@ import { rate_limit_user } from '../../core/rate_limit';
 import { resolve_redirect } from '../../core/redirects';
 import { config } from '../../config';
 import { ingest_genius } from './genius_ingest';
-import { genius_on_demand, server_genius_step } from './genius_server';
+import { genius_on_demand, server_genius_enabled, server_genius_step } from './genius_server';
 import { enqueue_background, lookup_track, lookup_track_with_deadline } from './lookup';
 import { client_services_to_ask, due_server_services, is_instrumental } from './schedule';
 import { genius_instrumental_tracks, has_lyrics_rows, load_lookups, load_track_context, never_looked_up, resolve_best_rows, search_query } from './store';
@@ -58,15 +58,21 @@ function action_bodies(track_id: string, services: readonly ClientService[], que
 		: { type: 'CHECK_YOUTUBE_MUSIC', track_id, query, ...(youtube_id ? { youtube_id } : {}) });
 }
 
-async function actions_for_track(user: AuthUser, track_id: string, lookups: LookupMap, now: Date, skip_genius = false): Promise<ActionType[]> {
-	const services = client_services_to_ask(lookups, now, false).filter(s => !(skip_genius && s === 'GENIUS'));
+/** Client services to hand out: Genius isn't one while the server does it itself. */
+function client_services(lookups: LookupMap, now: Date): ClientService[] {
+	const services = client_services_to_ask(lookups, now, false);
+	return server_genius_enabled() ? services.filter(s => s !== 'GENIUS') : services;
+}
+
+async function actions_for_track(user: AuthUser, track_id: string, lookups: LookupMap, now: Date): Promise<ActionType[]> {
+	const services = client_services(lookups, now);
 	if (services.length === 0) return [];
 	const ctx = await load_track_context(db, track_id);
 	if (!ctx) return [];
 	return issue_actions(user, action_bodies(track_id, services, search_query(ctx), ctx.service_ids?.youtube_id));
 }
 
-/** CHECK_GENIUS / CHECK_YOUTUBE_MUSIC actions for tracks where every server service has a current NOT_FOUND. */
+/** CHECK_GENIUS (unless the server does Genius) / CHECK_YOUTUBE_MUSIC actions for tracks where every server service has a current NOT_FOUND. */
 export async function lyrics_actions_for_tracks(user: AuthUser, track_ids: readonly string[], limit: number): Promise<ActionType[]> {
 	if (limit <= 0 || track_ids.length === 0) return [];
 	const now = new Date();
@@ -130,14 +136,14 @@ async function get_track_lyrics(user: AuthUser, id: string): Promise<LyricsRespo
 	const found = respond(track_id, state);
 	if (found) return found;
 
-	// Step 2: the server's own Genius lookup, on demand only (GENIUS_BROWSER_URL); clients are asked when it can't.
+	// Step 2: the server's own Genius lookup, on demand only (server_genius_enabled); otherwise clients get CHECK_GENIUS.
 	const genius = await server_genius_step(genius_on_demand(), user, track_id, state.lookups, state.instrumental, new Date(), config.GENIUS_DEADLINE_MS);
-	if (genius.outcome !== null && genius.outcome !== 'pending') {
+	if (genius !== null && genius !== 'pending') {
 		state = await current_state(track_id);
 		const from_genius = respond(track_id, state);
 		if (from_genius) return from_genius;
 	}
-	return with_actions({ track_id, lyrics: null }, await actions_for_track(user, track_id, state.lookups, new Date(), genius.skip_client_genius));
+	return with_actions({ track_id, lyrics: null }, await actions_for_track(user, track_id, state.lookups, new Date()));
 }
 
 lyrics_router.get('/tracks/:id/lyrics', rate_limit_user('lyrics_get', 120, 60_000), async (req, res) => {

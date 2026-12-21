@@ -149,9 +149,21 @@ const schema = z.object({
 	/** Test seam: `not_found` makes every server-side lyrics service answer NOT_FOUND without a network call. */
 	LYRICS_SERVERS_STUB: z.enum(['off', 'not_found']).default('off'),
 	/**
-	 * The server's own Genius lookup (lyrics/genius_server.ts) through the browser sidecar (browser/), only on demand:
-	 * a user opening a track's lyrics once every server service came up empty, or an admin from the dashboard; never in
-	 * background or bulk lookups. Empty leaves Genius to the clients (CHECK_GENIUS), as before.
+	 * The server's own Genius lookup (lyrics/genius_server.ts), only on demand: a user opening a track's lyrics once every
+	 * server service came up empty, or an admin from the dashboard; never in background or bulk lookups. `auto` turns it
+	 * on when it has a transport (GENIUS_CURL_BIN, GENIUS_BROWSER_URL); then Genius is the server's and clients no longer
+	 * get CHECK_GENIUS. `off`, or no transport, leaves Genius to the clients as before.
+	 */
+	GENIUS_SERVER: z.enum(['auto', 'off']).default('auto'),
+	/** curl-impersonate (lexiforest), the primary transport; the Docker image sets it to /usr/local/bin/curl-impersonate. */
+	GENIUS_CURL_BIN: z.string().trim().default(''),
+	/** Its `--impersonate` target; must be one the installed release knows. */
+	GENIUS_CURL_TARGET: z.string().trim().min(1).default('chrome154'),
+	/** One curl request, connecting included. */
+	GENIUS_CURL_TIMEOUT_MS: num(20_000),
+	/**
+	 * The browser sidecar (browser/), optional: the transport when there's no curl, otherwise the fallback for a request
+	 * curl-impersonate got challenged on or couldn't make.
 	 */
 	GENIUS_BROWSER_URL: z.string().trim().default(''),
 	/** One sidecar request, a browser launch and a challenge included. */
@@ -159,9 +171,9 @@ const schema = z.object({
 	/** Requests to genius.com: one at a time, at least this far apart, at most this many per hour (a lookup is two). */
 	GENIUS_MIN_INTERVAL_MS: num(5_000),
 	GENIUS_MAX_PER_HOUR: num(60),
-	/** After a challenge the sidecar couldn't pass, a 429, an error or an unreachable sidecar: no requests for this long (doubling, up to 6 h). */
+	/** After a challenge nothing got past, a 429 or an error (curl's or the sidecar's): no requests for this long (doubling, up to 6 h). */
 	GENIUS_FAILURE_COOLDOWN_MIN: num(15),
-	/** A track whose server lookup failed or was skipped isn't tried by the server again for this long (clients still are). */
+	/** A track whose server lookup failed or was skipped isn't tried by the server again for this long. */
 	GENIUS_TRACK_RETRY_MIN: num(360),
 	/** How long a lyrics request waits for the server's Genius lookup; it finishes and stores in the background after. */
 	GENIUS_DEADLINE_MS: num(20_000),

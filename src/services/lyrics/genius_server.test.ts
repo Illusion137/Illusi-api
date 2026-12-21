@@ -6,6 +6,7 @@ vi.mock('../../db', () => ({ db: {} }));
 vi.mock('./genius_ingest', () => ({ ingest_genius_server: vi.fn() }));
 
 import type { AuthUser } from '../../core/auth/tokens';
+import type { Genius } from '@origin/genius/genius';
 import type { BrowserFetch, BrowserResponse } from './genius_browser';
 import { GeniusOnDemand, pick_hit, RequestLimiter, server_genius_step } from './genius_server';
 import type { OnDemandDeps } from './genius_server';
@@ -41,12 +42,26 @@ function sidecar(search: (BrowserResponse | Error)[], page: (BrowserResponse | E
 	});
 }
 
-function runner(fetch: BrowserFetch, over: Partial<OnDemandDeps> = {}) {
+/** A runner whose only transport is the sidecar `browser` (pass `curl` in `over` for curl first). */
+function runner(browser: BrowserFetch | null, over: Partial<OnDemandDeps> = {}) {
 	const c = clock();
 	const ingest = vi.fn<OnDemandDeps['ingest']>(async (_u, _t, result) => (result === 'NOT_FOUND' ? 'not_found' : 'stored'));
-	const deps: OnDemandDeps = { fetch, limiter: limiter(c), load_context: async () => ctx, ingest, track_retry_ms: 6 * 3_600_000, now: c.now, ...over };
-	return { r: new GeniusOnDemand(deps), ingest, c, deps };
+	const record_failure = vi.fn<OnDemandDeps['record_failure']>(async () => undefined);
+	const deps: OnDemandDeps = { curl: null, browser, limiter: limiter(c), load_context: async () => ctx, ingest, record_failure, track_retry_ms: 6 * 3_600_000, now: c.now, ...over };
+	return { r: new GeniusOnDemand(deps), ingest, record_failure, c, deps };
 }
+
+type CurlReply = { status: number; body: string; headers?: Record<string, string> } | Error;
+/** A curl-impersonate transport answering from a queue; records each request's URL and header names. */
+function curl(replies: CurlReply[]) {
+	return vi.fn<Genius.GeniusFetch>(async () => {
+		const next = replies.shift();
+		if (!next) throw new Error('unexpected curl request');
+		if (next instanceof Error) throw next;
+		return new Response(next.body, { status: next.status, headers: next.headers });
+	});
+}
+const CURL_CHALLENGE: CurlReply = { status: 403, body: '<title>Just a moment...</title>', headers: { 'cf-mitigated': 'challenge' } };
 
 describe('RequestLimiter', () => {
 	it('runs one request at a time, spaced by the minimum interval', async () => {
@@ -190,6 +205,66 @@ describe('GeniusOnDemand', () => {
 	});
 });
 
+describe('GeniusOnDemand with curl-impersonate', () => {
+	it('makes both requests through curl with lib-origin\'s headers, without the sidecar', async () => {
+		const c = curl([{ status: 200, body: SEARCH, headers: { 'content-type': 'application/json' } }, { status: 200, body: PAGE }]);
+		const browser = sidecar([]);
+		const { r, ingest } = runner(browser, { curl: c });
+		expect(await r.run(user, 't1')).toBe('stored');
+		expect(c.mock.calls.map(([url]) => url)).toEqual([
+			'https://genius.com/api/search/multi?per_page=5&q=Kendrick+Lamar+HUMBLE.',
+			'https://genius.com/Kendrick-lamar-humble-lyrics'
+		]);
+		const [search_headers, page_headers] = c.mock.calls.map(([, headers]) => Object.fromEntries(headers));
+		expect(search_headers).toMatchObject({ 'accept': 'application/json, text/plain, */*', 'x-requested-with': 'XMLHttpRequest', 'sec-fetch-mode': 'cors' });
+		expect(page_headers).toMatchObject({ 'sec-fetch-mode': 'navigate', 'referer': 'https://genius.com/search?q=Kendrick%20Lamar%20HUMBLE.' });
+		expect(browser).not.toHaveBeenCalled();
+		expect(ingest).toHaveBeenCalledWith(user, 't1', STATE);
+	});
+
+	it('falls back to the sidecar for a request curl was challenged on', async () => {
+		const c = curl([CURL_CHALLENGE, { status: 200, body: PAGE }]);
+		const browser = sidecar([ok(SEARCH)]);
+		const { r, deps } = runner(browser, { curl: c });
+		expect(await r.run(user, 't1')).toBe('stored');
+		expect(browser).toHaveBeenCalledTimes(1);
+		expect(c).toHaveBeenCalledTimes(2);
+		expect(deps.limiter.blocked_reason()).toBeNull();
+	});
+
+	it('falls back to the sidecar when curl fails (a missing binary too)', async () => {
+		const { r } = runner(sidecar([ok(SEARCH)]), { curl: curl([new Error('curl-impersonate binary not found'), { status: 200, body: PAGE }]) });
+		expect(await r.run(user, 't1')).toBe('stored');
+	});
+
+	it('without a sidecar, a curl challenge isn\'t retried: it pauses Genius and records ERROR', async () => {
+		const c = curl([CURL_CHALLENGE]);
+		const { r, deps, record_failure, ingest } = runner(null, { curl: c });
+		expect(await r.run(user, 't1')).toBe('failed');
+		expect(c).toHaveBeenCalledTimes(1);
+		expect(deps.limiter.blocked_reason()).toMatch(/cooling down/u);
+		expect(record_failure).toHaveBeenCalledWith(user, 't1', 'ERROR');
+		expect(ingest).not.toHaveBeenCalled();
+	});
+
+	it('a 404 search is NOT_FOUND; a broken page is ERROR', async () => {
+		const a = runner(null, { curl: curl([{ status: 404, body: '' }]) });
+		expect(await a.r.run(user, 't1')).toBe('not_found');
+		expect(a.ingest).toHaveBeenCalledWith(user, 't1', 'NOT_FOUND');
+		const b = runner(null, { curl: curl([{ status: 200, body: SEARCH }, { status: 200, body: '<html>changed layout</html>' }]) });
+		expect(await b.r.run(user, 't1')).toBe('failed');
+		expect(b.record_failure).toHaveBeenCalledWith(user, 't1', 'ERROR');
+	});
+
+	it('records SKIPPED when the hourly cap refuses the request', async () => {
+		const c = curl([]);
+		const { r, record_failure } = runner(null, { curl: c, limiter: limiter(clock(), { max_per_hour: 0 }) });
+		expect(await r.run(user, 't1')).toBe('skipped');
+		expect(c).not.toHaveBeenCalled();
+		expect(record_failure).toHaveBeenCalledWith(user, 't1', 'SKIPPED');
+	});
+});
+
 const lookup = (status: LookupStatus): LookupLike => ({ status, attempts: 1, attempted_at: new Date(0), retry_after: new Date(Date.now() + 86_400_000) });
 const all_servers_not_found = (): LookupMap => new Map<LyricsService, LookupLike>(
 	(['BINILYRICS', 'LRCRED', 'UNISON', 'QQMUSIC', 'KUGOU', 'LRCLIB'] as const).map(s => [s, lookup('NOT_FOUND')])
@@ -199,25 +274,25 @@ describe('server_genius_step (the on-demand trigger)', () => {
 	const now = new Date();
 
 	it('does nothing when server-side Genius is off', async () => {
-		expect(await server_genius_step(null, user, 't1', all_servers_not_found(), false, now, 1000)).toEqual({ outcome: null, skip_client_genius: false });
+		expect(await server_genius_step(null, user, 't1', all_servers_not_found(), false, now, 1000)).toBeNull();
 	});
 
 	it('runs only once every server service has a current NOT_FOUND and Genius is due', async () => {
 		const { r } = runner(sidecar([ok(SEARCH)]));
 		const pending_servers = all_servers_not_found();
 		pending_servers.delete('LRCLIB');
-		expect((await server_genius_step(r, user, 't1', pending_servers, false, now, 1000)).outcome).toBeNull();
-		expect((await server_genius_step(r, user, 't1', all_servers_not_found(), true, now, 1000)).outcome).toBeNull();
+		expect(await server_genius_step(r, user, 't1', pending_servers, false, now, 1000)).toBeNull();
+		expect(await server_genius_step(r, user, 't1', all_servers_not_found(), true, now, 1000)).toBeNull();
 		const genius_tried = all_servers_not_found().set('GENIUS', lookup('NOT_FOUND'));
-		expect((await server_genius_step(r, user, 't1', genius_tried, false, now, 1000)).outcome).toBeNull();
-		expect(await server_genius_step(r, user, 't1', all_servers_not_found(), false, now, 1000)).toEqual({ outcome: 'stored', skip_client_genius: false });
+		expect(await server_genius_step(r, user, 't1', genius_tried, false, now, 1000)).toBeNull();
+		expect(await server_genius_step(r, user, 't1', all_servers_not_found(), false, now, 1000)).toBe('stored');
 	});
 
-	it('keeps clients off Genius while a slow lookup is still running', async () => {
+	it('answers pending while a slow lookup is still running', async () => {
 		let release: (r: BrowserResponse) => void = () => undefined;
 		const fetch = vi.fn<BrowserFetch>(() => new Promise((resolve) => { release = resolve; }));
 		const { r } = runner(fetch);
-		expect(await server_genius_step(r, user, 't1', all_servers_not_found(), false, now, 5)).toEqual({ outcome: 'pending', skip_client_genius: true });
+		expect(await server_genius_step(r, user, 't1', all_servers_not_found(), false, now, 5)).toBe('pending');
 		release(ok('{}'));
 	});
 

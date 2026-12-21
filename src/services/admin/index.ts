@@ -67,18 +67,18 @@ admin_router.put('/tracks/:id/lyrics', json_body('1mb'), async (req, res) => {
 const ADMIN_GENIUS_WAIT_MS = 50_000;
 
 /**
- * Looks the track up on Genius now, through the browser sidecar (the dashboard's track page). Ignores the track's
+ * Looks the track up on Genius now (the dashboard's track page), through curl-impersonate or the browser sidecar. Ignores the track's
  * wait after an earlier failure, never the global Genius rate limits. Stored like a client's `POST /ingest/genius`,
  * as the admin's contribution.
  */
 admin_router.post('/tracks/:id/lyrics/genius', async (req, res) => {
 	const admin = require_user(req);
 	const runner = genius_on_demand();
-	if (!runner) throw new HttpError(409, 'server-side Genius is off (GENIUS_BROWSER_URL)');
+	if (!runner) throw new HttpError(409, 'server-side Genius is off (GENIUS_SERVER, GENIUS_CURL_BIN, GENIUS_BROWSER_URL)');
 	const track_id = await resolve_redirect(db, entity_id(req.params.id));
 	const [track] = await db.select({ id: tracks_table.id }).from(tracks_table).where(eq(tracks_table.id, track_id));
 	if (!track) throw new HttpError(404, 'track not found');
-	// Under the dashboard proxy's 60 s; a slower lookup (browser launch, challenge) answers 'pending' and stores later.
+	// Under the dashboard proxy's 60 s; a slower lookup (a sidecar's browser launch, a challenge) answers 'pending' and stores later.
 	const outcome = await with_deadline(runner.run(admin, track_id, true), ADMIN_GENIUS_WAIT_MS);
 	res.json({ track_id, outcome });
 });

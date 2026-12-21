@@ -123,22 +123,42 @@ Unverified users can sign in and call `/api/v1/auth/*` (including `POST /auth/re
 `403 {"code":"EMAIL_NOT_VERIFIED"}` until they follow the link. Users created before this feature are unverified too; to grandfather
 them: `update users_table set email_verified_at = now() where email_verified_at is null;`.
 
-## Genius lyrics on the server (optional)
+## Genius lyrics on the server
 
-The apps look lyrics up on Genius themselves (`CHECK_GENIUS`). The API can also do it, **on demand only**:
+The API looks lyrics up on Genius itself, **on demand only**:
 - when a user opens a track's lyrics and every server service has a current NOT_FOUND;
 - when an admin presses **Genius** on the dashboard's track page.
 
-It never runs from background rechecks, sync or the reconcile worker.
+It never runs from background rechecks, sync or the reconcile worker. While it's on, Genius is a server-side service:
+the apps get no `CHECK_GENIUS` actions, and the server writes the track's GENIUS lookup row itself (FOUND, NOT_FOUND
+or INSTRUMENTAL from the page, ERROR after a failed or challenged request, SKIPPED when the rate limits refused).
+`POST /ingest/genius` still works for older app builds. `GENIUS_SERVER=off` (or no transport) hands Genius back to
+the apps.
 
-genius.com puts Cloudflare in front of non-browser clients, and it matches on the client's TLS fingerprint. In
-staging tests, Node's `fetch` was challenged even with a fresh `cf_clearance` cookie and the browser's exact
-User-Agent. So the `browser` service (`browser/`, compose profile `genius`) makes the requests:
+genius.com puts Cloudflare in front of non-browser clients and matches on the TLS / HTTP/2 fingerprint: Node's own
+`fetch` is challenged even with a solved `cf_clearance` cookie. The requests therefore go through
+[curl-impersonate](https://github.com/lexiforest/curl-impersonate) (lib-origin's `genius_curl_transport`), which sends
+Chrome's exact TLS hello and HTTP/2 frames (`--impersonate chrome154`), with lib-origin's Genius headers and a cookie
+jar that keeps every Set-Cookie. The api image ships it: a pinned release (`CURL_IMPERSONATE_VERSION` in the
+Dockerfile), checksum-verified per architecture (amd64 and arm64), stripped to ~5 MB, with
+`GENIUS_CURL_BIN=/usr/local/bin/curl-impersonate` set. So it is **on by default** after a deploy. The API logs
+`server Genius through curl 8.23.0-IMPERSONATE ...` on its first lookup, or `curl-impersonate is unusable` if the
+binary can't run. A challenge is logged as `Genius challenged curl-impersonate`.
+
+Cloudflare's verdict also depends on the server's IP reputation: in tests, curl-impersonate passed from the staging
+Pi and was challenged from another residential IP. Watch for those warnings after the first deploy.
+
+Bumping curl-impersonate: change `CURL_IMPERSONATE_VERSION` and both `CURL_IMPERSONATE_SHA256_*` build args (the
+`digest` of the `curl-impersonate-<v>.{x86_64,aarch64}-linux-gnu.tar.gz` release assets), and `GENIUS_CURL_TARGET` if
+a newer Chrome profile is wanted (`curl_chrome*` names in the release list the targets).
+
+### The browser sidecar (optional fallback)
+
+The `browser` service (`browser/`, compose profile `genius`) is a fallback when curl-impersonate is challenged or
+fails, and is the only transport if `GENIUS_CURL_BIN` is empty:
 - It runs a headful Chromium under Xvfb, driven by patchright, a Playwright build with the automation tells patched out.
 - Search API calls run as `fetch` inside a genius.com page, and lyrics pages are loaded in that same page.
 - When a challenge shows, it waits it out, then clicks the Turnstile checkbox (at most 3 times).
-
-The API parses the responses the way lib-origin does and stores them through the same path as `POST /ingest/genius`.
 
 Turning it on:
 
@@ -155,15 +175,15 @@ Limits:
   - one request at a time;
   - `GENIUS_MIN_INTERVAL_MS` (5 s) between requests;
   - `GENIUS_MAX_PER_HOUR` (60) requests an hour; a lookup makes two.
-- **Failures:** after a challenge the sidecar couldn't pass, a 429, or an unreachable sidecar, all requests pause
+- **Failures:** after a challenge nothing got past, a 429, or a curl / sidecar error, all requests pause
   for `GENIUS_FAILURE_COOLDOWN_MIN` (15). The pause doubles with each failure in a row, up to 6 h.
-- **Per track:** a track whose lookup failed waits `GENIUS_TRACK_RETRY_MIN` (360) before the server tries it again,
-  and the apps are asked meanwhile.
+- **Per track:** a track whose lookup failed waits `GENIUS_TRACK_RETRY_MIN` (360) before the server tries it again
+  (and at least the ERROR row's backoff); the apps aren't asked meanwhile.
 - **Lyrics requests** wait `GENIUS_DEADLINE_MS` (20 s) for the lookup, which keeps going and stores in the background
   if it takes longer.
 - **Rollouts:** the limits are per API process, so during a rollout two replicas briefly hold separate ones.
 
-Cost: the image is about 1.4 GB (Debian's Chromium). The service has no published port, and there's no state to
+Sidecar cost: its image is about 1.4 GB (Debian's Chromium). The service has no published port, and there's no state to
 keep: the browser profile lives in memory. Chromium launches on the first request and closes after `BROWSER_IDLE_MS`
 (10 min) idle. On the Raspberry Pi staging box it used about 400 MB while warm (`BROWSER_MEM_LIMIT` caps it). A
 lookup took about 6 s warm (search ~1 s, lyrics page ~5 s) and about 14 s from a cold launch.

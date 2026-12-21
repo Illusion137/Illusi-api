@@ -132,6 +132,18 @@ export async function ingest_genius_server(tx: Tx, user: AuthUser, track_id: str
 	return apply_genius(tx, user, null, track_id, result, events);
 }
 
+/**
+ * The server's lookup ended without a result: `ERROR` (a request failed or was challenged) or `SKIPPED` (the rate
+ * limits refused it), retried with the usual backoff. A known FOUND / INSTRUMENTAL (an admin's re-check) is kept.
+ */
+export async function record_genius_failure(tx: Tx, user: AuthUser, requested_id: string, status: 'ERROR' | 'SKIPPED'): Promise<void> {
+	const track_id = await resolve_redirect(tx, requested_id);
+	const previous = (await load_lookups(tx, [track_id])).get(track_id) ?? new Map();
+	const current = previous.get('GENIUS')?.status;
+	if (current === 'FOUND' || current === 'INSTRUMENTAL') return;
+	await write_lookups(tx, track_id, [{ service: 'GENIUS', status, source_user_id: user.id }], previous);
+}
+
 /** `result` is a page's `preloaded_state`, or `'NOT_FOUND'`. */
 async function apply_genius(tx: Tx, user: AuthUser, jti: string | null, requested_id: string, result: unknown, events: PendingEvents): Promise<GeniusIngestResult> {
 	const track_id = await resolve_redirect(tx, requested_id);

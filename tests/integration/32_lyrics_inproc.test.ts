@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { start_inproc_app } from './inproc_app';
 
@@ -10,6 +13,7 @@ const { get_best_lyrics, lyrics_actions_for_tracks, queue_never_looked_up } = aw
 const { lookup_track, lookup_track_with_deadline, lyrics_query, enqueue_background } = await import('../../src/services/lyrics/lookup');
 const store = await import('../../src/services/lyrics/store');
 const { on } = await import('../../src/core/events');
+const { config } = await import('../../src/config');
 
 afterAll(async () => { await app.stop(); });
 
@@ -400,6 +404,56 @@ describe('lyrics edge cases', () => {
 			await vi.waitFor(() => { expect(transaction).toHaveBeenCalled(); });
 		} finally {
 			transaction.mockRestore();
+		}
+	});
+});
+
+describe('server-side Genius through curl-impersonate', () => {
+	it('owns Genius: no CHECK_GENIUS, looks it up itself, and records FOUND, NOT_FOUND or ERROR', async () => {
+		const dir = mkdtempSync(path.join(tmpdir(), 'fake-genius-'));
+		process.env.FAKE_GENIUS_DIR = dir;
+		const saved = { ...config };
+		Object.assign(config as Record<string, unknown>, {
+			GENIUS_CURL_BIN: path.join(import.meta.dirname, 'fake_curl_impersonate.mjs'),
+			GENIUS_BROWSER_URL: '', GENIUS_SERVER: 'auto', GENIUS_MIN_INTERVAL_MS: 0, GENIUS_FAILURE_COOLDOWN_MIN: 0, GENIUS_TRACK_RETRY_MIN: 0
+		});
+		try {
+			const user = await create_user('server-genius');
+			const artist = unique('Curl Artist');
+			const [t, missing, challenged] = await Promise.all([lyrics_track(user, unique('Curl Song'), artist), lyrics_track(user), lyrics_track(user, unique('challenge'))]);
+			for (const track of [t, missing, challenged]) for (const s of ['BINILYRICS', 'LRCLIB', 'LRCRED', 'UNISON', 'QQMUSIC', 'KUGOU']) await add_lookup(track.id, s, 'NOT_FOUND');
+			const title = t.graph.tracks[0].title;
+			const { state } = genius_state(title, artist);
+			const hit = { index: 'song', result: { path: '/Curl-song-lyrics', title, primary_artist: { name: artist }, artist_names: artist } };
+			writeFileSync(path.join(dir, 'search.json'), JSON.stringify({ meta: { status: 200 }, response: { sections: [{ type: 'song', hits: [hit] }] } }));
+			writeFileSync(path.join(dir, 'page.html'), `<script>window.__PRELOADED_STATE__ = JSON.parse('${JSON.stringify(state).replace(/\\/gu, '\\\\').replace(/'/gu, '\\\'')}');\n</script>`);
+
+			// Clients aren't asked for Genius any more, only YouTube Music.
+			const actions = await lyrics_actions_for_tracks(auth_user(user), [t.id], 10);
+			expect(actions.map(a => a.type)).toEqual(['CHECK_YOUTUBE_MUSIC']);
+
+			const res = await api('GET', `/tracks/${t.id}/lyrics`, { token: user.access_token });
+			expect(res.body).toMatchObject({ track_id: t.id, service: 'GENIUS' });
+			expect(readFileSync(path.join(dir, 'requests.log'), 'utf8').trim().split('\n')).toEqual([
+				`https://genius.com/api/search/multi?per_page=5&q=${encodeURIComponent(`${artist} ${title}`).split('%20').join('+')}`,
+				'https://genius.com/Curl-song-lyrics'
+			]);
+			const status = async (id: string) => (await query(`select status::text from track_lyrics_lookups_table where track_id = $1 and service = 'GENIUS'`, [id]))[0]?.status;
+			expect(await status(t.id)).toBe('FOUND');
+
+			// No matching hit: NOT_FOUND, and the response hands out no CHECK_GENIUS.
+			const none = await api('GET', `/tracks/${missing.id}/lyrics`, { token: user.access_token });
+			expect(none.body.lyrics).toBeNull();
+			expect((none.body.actions ?? []).map((a: { type: string }) => a.type)).not.toContain('CHECK_GENIUS');
+			expect(await status(missing.id)).toBe('NOT_FOUND');
+
+			// Challenged without a sidecar: ERROR, retried later with the usual backoff.
+			const failed = await api('GET', `/tracks/${challenged.id}/lyrics`, { token: user.access_token });
+			expect((failed.body.actions ?? []).map((a: { type: string }) => a.type)).not.toContain('CHECK_GENIUS');
+			expect(await status(challenged.id)).toBe('ERROR');
+		} finally {
+			Object.assign(config as Record<string, unknown>, saved);
+			delete process.env.FAKE_GENIUS_DIR;
 		}
 	});
 });

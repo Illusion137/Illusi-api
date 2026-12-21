@@ -188,8 +188,9 @@ services:
     restart: unless-stopped
     logging: *logging
 
-  # Fetches genius.com from a headful Chromium for the API's on-demand Genius lookups (browser/). Off until
-  # `--profile genius` and GENIUS_BROWSER_URL=http://browser:8790 in .env (deploy/README.md). Built on the host.
+  # Optional fallback for the API's on-demand Genius lookups (curl-impersonate in the api image is the primary path):
+  # fetches genius.com from a headful Chromium (browser/). Off until `--profile genius` and
+  # GENIUS_BROWSER_URL=http://browser:8790 in .env (deploy/README.md). Built on the host.
   browser:
     image: ${BROWSER_IMAGE:-illusi-browser}:${BROWSER_TAG:-latest}
     build: ./browser

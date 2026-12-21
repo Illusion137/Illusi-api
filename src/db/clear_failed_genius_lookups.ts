@@ -1,6 +1,6 @@
 /**
  * One-off: forgets failed Genius lookups so Genius is tried again for those tracks (by the apps, and by the server's
- * on-demand lookup when GENIUS_BROWSER_URL is set): `npx tsx src/db/clear_failed_genius_lookups.ts [--apply]`.
+ * on-demand lookup while server-side Genius is on): `npx tsx src/db/clear_failed_genius_lookups.ts [--apply]`.
  * Without --apply it runs in a transaction, prints what it would delete and rolls back. Connects with
  * MIGRATE_DATABASE_URL (the owner role). Back up first (data/backups) when applying.
  *

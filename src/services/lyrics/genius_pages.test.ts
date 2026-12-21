@@ -1,15 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { extract_preloaded_state, search_url, song_hits, song_page_url } from './genius_pages';
+import { song_hits } from './genius_pages';
 
 const hit = (index: string, path: string) => ({ index, type: index, highlights: [], result: { path, title: path } });
-
-describe('genius urls', () => {
-	it('builds the search URL the way lib-origin does (spaces as +)', () => {
-		expect(search_url('Kendrick Lamar HUMBLE.')).toBe('https://genius.com/api/search/multi?per_page=5&q=Kendrick+Lamar+HUMBLE.');
-		expect(search_url('a&b c', 3)).toBe('https://genius.com/api/search/multi?per_page=3&q=a%26b+c');
-		expect(song_page_url({ path: '/Kendrick-lamar-humble-lyrics' })).toBe('https://genius.com/Kendrick-lamar-humble-lyrics');
-	});
-});
 
 describe('song_hits', () => {
 	it('takes the top hit when it is a song, then the song section', () => {
@@ -28,22 +20,5 @@ describe('song_hits', () => {
 	it('is null for something that is not a search response', () => {
 		expect(song_hits(null)).toBeNull();
 		expect(song_hits({ meta: { status: 403 } })).toBeNull();
-	});
-});
-
-describe('extract_preloaded_state', () => {
-	const page = (literal: string) => `<html><script>window.__PRELOADED_STATE__ = JSON.parse(${literal});\nwindow.x = 1;</script></html>`;
-
-	it('reads the page state', () => {
-		const state = { songPage: { lyricsData: { body: { children: ['It\'s me'] } } } };
-		const literal = `'${JSON.stringify(state).replace(/\\/gu, '\\\\').replace(/'/gu, '\\\'')}'`;
-		expect(extract_preloaded_state(page(literal))).toEqual(state);
-	});
-
-	it('is null without the state, when it is not JSON, or when the literal would need evaluating', () => {
-		expect(extract_preloaded_state('<html>Just a moment...</html>')).toBeNull();
-		expect(extract_preloaded_state(page(`'{not json'`))).toBeNull();
-		expect(extract_preloaded_state(page(`'"a string"'`))).toBeNull();
-		expect(extract_preloaded_state(page(`'{}' + process.exit() + '{}'`))).toBeNull();
 	});
 });

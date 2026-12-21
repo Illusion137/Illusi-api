@@ -1,7 +1,7 @@
 /**
- * The browser sidecar (browser/, GENIUS_BROWSER_URL): genius.com challenges Node's own HTTP client on its TLS
- * fingerprint, even with a solved cf_clearance cookie and the browser's User-Agent, so the sidecar makes the requests
- * from inside a headful, stealth-patched Chromium and returns the bodies. It solves challenges in its page itself.
+ * The browser sidecar (browser/, GENIUS_BROWSER_URL), the optional fallback behind curl-impersonate (genius_server.ts)
+ * for a request curl was challenged on or couldn't make. It makes the request from inside a headful, stealth-patched
+ * Chromium and returns the body, solving challenges in its page itself.
  */
 
 /** How the sidecar got past Cloudflare for this request. */
