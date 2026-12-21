@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decode_js_string, extract_preloaded_state, search_url, song_hits, song_page_url } from './genius_pages';
+import { extract_preloaded_state, search_url, song_hits, song_page_url } from './genius_pages';
 
 const hit = (index: string, path: string) => ({ index, type: index, highlights: [], result: { path, title: path } });
 
@@ -31,20 +31,6 @@ describe('song_hits', () => {
 	});
 });
 
-describe('decode_js_string', () => {
-	it('decodes the escapes Genius uses', () => {
-		expect(decode_js_string(String.raw`'{\"a\":\"it\'s\\n\"}'`)).toBe('{"a":"it\'s\\n"}');
-		expect(decode_js_string(String.raw`'\x41é\u{1F600}\t'`)).toBe('Aé😀\t');
-	});
-
-	it('refuses anything that is not one well-formed literal, so nothing in it can run', () => {
-		expect(decode_js_string(`'a' + process.exit() + 'b'`)).toBeNull();
-		expect(decode_js_string(`"double"`)).toBeNull();
-		expect(decode_js_string(String.raw`'\x4'`)).toBeNull();
-		expect(decode_js_string(String.raw`'ends with \'`)).toBeNull();
-	});
-});
-
 describe('extract_preloaded_state', () => {
 	const page = (literal: string) => `<html><script>window.__PRELOADED_STATE__ = JSON.parse(${literal});\nwindow.x = 1;</script></html>`;
 
@@ -54,9 +40,10 @@ describe('extract_preloaded_state', () => {
 		expect(extract_preloaded_state(page(literal))).toEqual(state);
 	});
 
-	it('is null without the state, or when it is not JSON', () => {
+	it('is null without the state, when it is not JSON, or when the literal would need evaluating', () => {
 		expect(extract_preloaded_state('<html>Just a moment...</html>')).toBeNull();
 		expect(extract_preloaded_state(page(`'{not json'`))).toBeNull();
 		expect(extract_preloaded_state(page(`'"a string"'`))).toBeNull();
+		expect(extract_preloaded_state(page(`'{}' + process.exit() + '{}'`))).toBeNull();
 	});
 });
