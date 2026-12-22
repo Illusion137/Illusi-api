@@ -21,6 +21,8 @@ const log = logger('itunes');
 const BACKFILL_PAGE = 500;
 const BACKFILL_LOW_WATER = 50;
 const BACKFILL_PHASES: readonly EntityType[] = ['track', 'album', 'artist'];
+/** A finished backfill scans again after this long, so NOT_FOUND / ERROR retries that came due since are queued. */
+const BACKFILL_RESCAN_MS = 60 * 60_000;
 const ERROR_PAUSE_MS = 5_000;
 
 interface KnownId { illusi_id: string; entity_type: EntityType; applemusic_id: string }
@@ -35,7 +37,7 @@ export class ITunesService {
 	private loop: Promise<void> | null = null;
 	private wake: (() => void) | null = null;
 	private listening = false;
-	private backfill = { phase: 0, after: undefined as string | undefined, done: true };
+	private backfill = { phase: 0, after: undefined as string | undefined, done: true, next_scan_at: 0 };
 	/** Ids this service just linked, so its own `applemusic_id_filled` events don't requeue them. */
 	private readonly self_filled = new Set<string>();
 
@@ -43,7 +45,7 @@ export class ITunesService {
 		if (this.running) return;
 		this.running = true;
 		this.client.start();
-		this.backfill = { phase: 0, after: undefined, done: false };
+		this.backfill = { phase: 0, after: undefined, done: false, next_scan_at: 0 };
 		this.listen();
 		tracker.on_run_now(() => this.wake?.());
 		this.loop = tracker.started()
@@ -109,6 +111,7 @@ export class ITunesService {
 	}
 
 	private async refill_backfill() {
+		if (this.backfill.done && Date.now() >= this.backfill.next_scan_at) this.backfill = { phase: 0, after: undefined, done: false, next_scan_at: 0 };
 		while (!this.backfill.done && this.queue.size('backfill') < BACKFILL_LOW_WATER) {
 			const type = BACKFILL_PHASES[this.backfill.phase];
 			const rows = await scan_candidates(type, { after: this.backfill.after, limit: BACKFILL_PAGE });
@@ -118,6 +121,7 @@ export class ITunesService {
 				this.backfill.after = undefined;
 				if (this.backfill.phase >= BACKFILL_PHASES.length) {
 					this.backfill.done = true;
+					this.backfill.next_scan_at = Date.now() + BACKFILL_RESCAN_MS;
 					log.info('backfill scan complete');
 				}
 			} else this.backfill.after = rows[rows.length - 1].illusi_id;
@@ -145,7 +149,7 @@ export class ITunesService {
 				tracker.set_queue(this.queue.size());
 				if (batch.length === 0) {
 					tracker.waiting();
-					await this.idle();
+					await this.idle(Math.max(1000, this.backfill.next_scan_at - Date.now()));
 					continue;
 				}
 				const ids = batch.flatMap(b => b.illusi_ids);
