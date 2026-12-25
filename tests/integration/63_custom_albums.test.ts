@@ -132,6 +132,9 @@ describe('custom albums', () => {
 		expect(new Date(track.modified_at).getTime()).toBeGreaterThan(new Date(before).getTime());
 		expect((await api('GET', `/albums/${album_id}`, { token: user.access_token })).body.tracks.every((t: { thumbnails: unknown[] }) => t.thumbnails.length === 1)).toBe(true);
 		expect((await api('GET', `/artists/${artist_id}/albums?limit=100`, { token: user.access_token })).body.items.map((a: { id: string }) => a.id)).toContain(album_id);
+		// Unplayed tracks tie on plays: newest first, so new uploads lead the back catalog
+		const popular = await api('GET', `/artists/${artist_id}/tracks?sort=popular&limit=50`, { token: user.access_token });
+		expect(popular.body.items.map((t: { id: string }) => t.id)).toEqual([third.body.track_id, second.body.track_id, first.body.track_id]);
 
 		// Reorder and drop the middle one
 		const reordered = await api('PUT', `/admin/albums/${album_id}/tracklist`, { token: admin.access_token, body: { track_ids: [third.body.track_id, first.body.track_id] } });

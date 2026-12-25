@@ -476,7 +476,8 @@ catalog_router.get('/artists/:id/tracks', read_limit, async (req, res) => {
 	const { id } = await follow(req.params.id, 'artist');
 	const offset = decode_cursor(query.cursor);
 	const order: SQL[] = {
-		popular: [sql`coalesce(${track_play_counts_table.plays}, 0) desc`, asc(tracks_table.title)],
+		// Ties (most are unplayed) newest first, so new releases come before the back catalog
+		popular: [sql`coalesce(${track_play_counts_table.plays}, 0) desc`, sql`coalesce(${albums_table.release_date}, ${tracks_table.created_at}) desc`, asc(tracks_table.title)],
 		newest: [sql`coalesce(${albums_table.release_date}, ${tracks_table.created_at}) desc`, asc(tracks_table.title)],
 		title: [asc(tracks_table.title)]
 	}[query.sort];
