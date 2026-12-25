@@ -1064,6 +1064,19 @@ export const album_tracks_table = pgTable('album_tracks_table', {
 	primaryKey({ columns: [table.album_id, table.track_id] }),
 	index('album_tracks_track_id_idx').on(table.track_id)
 ]);
+/**
+ * Albums an admin made from the dashboard (services/admin/custom_albums): a marker and the album's uploaded cover,
+ * `<uuid>.jpg` under `MEDIA_DIR/artwork/`, public at `GET /album_artwork/:artwork_id` and listed in the album's
+ * thumbnails so every client shows it.
+ */
+export const custom_albums_table = pgTable('custom_albums_table', {
+	album_id: uuid().primaryKey().references(() => albums_table.id, { onDelete: 'cascade' }),
+	artwork_id: varchar({ length: 64 }),
+	created_by: uuid().references(() => users_table.id, { onDelete: 'set null' }),
+	...timestamps
+}, table => [
+	index('custom_albums_artwork_id_idx').on(table.artwork_id).where(sql`${table.artwork_id} is not null`)
+]);
 export const artist_albums_table = pgTable('artist_albums_table', {
 	artist_id: uuid().notNull().references(() => artists_table.id, { onDelete: 'cascade' }),
 	album_id: uuid().notNull().references(() => albums_table.id, { onDelete: 'cascade' }),

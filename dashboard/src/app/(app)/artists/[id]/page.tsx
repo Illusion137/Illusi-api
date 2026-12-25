@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
+import { NewAlbum } from '@/components/albums/new_album';
 import { AuditTable } from '@/components/entity/audit_table';
 import { Cover } from '@/components/entity/artwork';
 import { ServiceIds, short_id } from '@/components/entity/entity';
@@ -43,12 +44,13 @@ export default async function ArtistPageView({ params }: PageProps<'/artists/[id
 			<nav className="mb-3 text-[12px] text-muted-foreground">Artists / <Mono>{short_id(a.id)}</Mono></nav>
 			<header className="mb-6 flex flex-col gap-5 sm:flex-row sm:items-end">
 				<Cover thumbnails={a.thumbnails} size={144} rounded="rounded-full" />
-				<div className="min-w-0">
+				<div className="min-w-0 flex-1">
 					<div className="mb-1 text-[11px] font-medium tracking-[0.16em] text-muted-foreground uppercase">artist{a.primary_genre_name ? ` · ${a.primary_genre_name}` : ''}</div>
 					<h1 className="text-[28px] leading-tight font-semibold tracking-[-0.015em]">{a.name}</h1>
 					<div className="mt-1 text-muted-foreground">{a.album_count} releases · {a.track_count} tracks</div>
 					<ServiceIds ids={a.service_ids} kind="artist" className="mt-3" />
 				</div>
+				<NewAlbum artist={{ id: a.id, name: a.name }} />
 			</header>
 			<div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
 				<div className="space-y-4">

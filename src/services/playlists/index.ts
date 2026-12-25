@@ -19,6 +19,7 @@ import { ARTWORK_SUBDIR, artwork_path, owned_playlist, receive_image, set_artwor
 import { copy_playlist } from './copy';
 import { set_track_artwork } from './track_artwork';
 import { remote_media_url } from '../media/remote';
+import { is_album_artwork } from '../admin/custom_albums';
 
 export { assert_inheritance_allowed, creates_cycle } from './inheritance';
 export { invalidate_user_cache, resolve_playlist, resolve_playlist_track_ids } from './resolve';
@@ -33,7 +34,7 @@ const log = logger('playlists');
 export const playlists_router = Router();
 
 /**
- * Mounted before `require_auth`: `GET /track_artwork/:artwork_id`. Track artwork shows wherever the track plays (lock
+ * Mounted before `require_auth`: `GET /track_artwork/:artwork_id`, `GET /album_artwork/:artwork_id`. Track artwork shows wherever the track plays (lock
  * screen, car, other users), which can't send a session, so like media its unguessable id is the capability.
  */
 export const public_artwork_router = Router();
@@ -139,6 +140,15 @@ public_artwork_router.get('/track_artwork/:artwork_id', async (req, res) => {
 	// Playlist artwork shares the folder and stays behind its own access check
 	const [track] = await db.select({ id: tracks_table.id }).from(tracks_table).where(eq(tracks_table.artwork_id, artwork_id)).limit(1);
 	if (!track) throw new HttpError(404, 'artwork not found');
+	await send_image_file(req, res, { id: artwork_id, file, subdir: ARTWORK_SUBDIR, type: 'image/jpeg' });
+});
+
+/** A custom album's cover (admin/custom_albums), public like track artwork. */
+public_artwork_router.get('/album_artwork/:artwork_id', async (req, res) => {
+	const artwork_id = req.params.artwork_id;
+	const file = artwork_path(artwork_id);
+	if (file === null) throw new HttpError(400, 'invalid artwork id');
+	if (!(await is_album_artwork(artwork_id))) throw new HttpError(404, 'artwork not found');
 	await send_image_file(req, res, { id: artwork_id, file, subdir: ARTWORK_SUBDIR, type: 'image/jpeg' });
 });
 

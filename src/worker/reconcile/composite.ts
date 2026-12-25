@@ -158,6 +158,7 @@ export const REF_TABLES: Record<Exclude<EntityKind, 'unknown'>, RefTableSpec[]> 
 		{ table: 'tracks_table', ref_col: 'album_id', pk: ['id'], unique_keys: [], has_modified_at: true },
 		{ table: 'album_tracks_table', ref_col: 'album_id', pk: ['album_id', 'track_id'], unique_keys: [['track_id']], merge: fill_nulls(['track_number']), has_modified_at: true },
 		{ table: 'artist_albums_table', ref_col: 'album_id', pk: ['artist_id', 'album_id'], unique_keys: [['artist_id']], merge: fill_nulls(['position']), has_modified_at: true },
+		{ table: 'custom_albums_table', ref_col: 'album_id', pk: ['album_id'], unique_keys: [[]], merge: fill_nulls(['artwork_id']), has_modified_at: true },
 		// A user's own album for a track (its foreign key would otherwise null it when the loser goes)
 		{ table: 'user_tracks_table', ref_col: 'album_id', pk: ['user_id', 'track_id'], unique_keys: [], has_modified_at: true },
 		{ table: 'service_albums_table', ref_col: 'illusi_id', pk: ['service', 'external_id'], unique_keys: [], has_modified_at: true },

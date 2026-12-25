@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
+import { AlbumCoverUpload } from '@/components/albums/new_album';
 import { AuditTable } from '@/components/entity/audit_table';
 import { AnimatedShape, Cover } from '@/components/entity/artwork';
 import { ServiceIds, short_id } from '@/components/entity/entity';
@@ -13,7 +14,11 @@ import { track_length } from '@/lib/format_media';
 import type { AnimatedLookup, AuditEntry, CatalogAlbum, CatalogTrack } from '@/lib/types';
 import { CheckAnimated } from './check_animated';
 
-interface AlbumPage { album: CatalogAlbum; redirected_from: string | null; tracks: CatalogTrack[]; animated_artwork_lookup: AnimatedLookup | null; audit: AuditEntry[] }
+interface AlbumPage {
+	album: CatalogAlbum; redirected_from: string | null; tracks: CatalogTrack[]; animated_artwork_lookup: AnimatedLookup | null; audit: AuditEntry[];
+	/** Made in the dashboard */
+	custom: { artwork_id: string | null; created_by: string | null; created_at: string } | null;
+}
 
 export async function generateMetadata({ params }: PageProps<'/albums/[id]'>): Promise<Metadata> {
 	const d = await api<AlbumPage>(`/admin/albums/${(await params).id}`).catch(() => null);
@@ -50,7 +55,9 @@ export default async function AlbumPageView({ params }: PageProps<'/albums/[id]'
 						<Mark tone={with_lyrics === d.tracks.length ? 'ok' : with_lyrics ? 'warn' : 'idle'}>{with_lyrics}/{d.tracks.length} lyrics</Mark>
 						<Mark tone={analyzed === d.tracks.length ? 'ok' : analyzed ? 'warn' : 'idle'}>{analyzed}/{d.tracks.length} analyzed</Mark>
 						<span className="text-[12px] text-muted-foreground">{plays.toLocaleString()} plays</span>
+						{d.custom && <Mark tone="idle">made here <Ago value={d.custom.created_at} /></Mark>}
 					</div>
+					{d.custom && <div className="mt-3"><AlbumCoverUpload album_id={a.id} has_cover={d.custom.artwork_id !== null} /></div>}
 				</div>
 			</header>
 			<div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">

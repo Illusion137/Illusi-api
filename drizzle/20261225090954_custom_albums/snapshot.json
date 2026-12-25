@@ -1,0 +1,264 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "07996565-1319-4b4e-b1b8-bda906882296",
+  "prevIds": [
+    "b4d08464-b973-4300-b60b-e79377786cc5"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "custom_albums_table"
+      ],
+      "writes": [
+        "s|tbl|public.custom_albums_table",
+        "n|tbl|public.custom_albums_table",
+        "e|tbl|public.custom_albums_table",
+        "n|rel|public.custom_albums_table",
+        "n|type|public.custom_albums_table",
+        "n|rel|public.custom_albums_table_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "custom_albums_table",
+        "custom_albums_artwork_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.custom_albums_artwork_id_idx",
+        "n|idx|public.custom_albums_artwork_id_idx",
+        "e|idx|public.custom_albums_artwork_id_idx",
+        "n|rel|public.custom_albums_artwork_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.custom_albums_table",
+        "n|sch|public",
+        "n|col|public.custom_albums_table.artwork_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "custom_albums_table"
+      ],
+      "writes": [
+        "s|fk|public.custom_albums_table.custom_albums_table_album_id_albums_table_id_fkey",
+        "n|fk|public.custom_albums_table.custom_albums_table_album_id_albums_table_id_fkey",
+        "e|fk|public.custom_albums_table.custom_albums_table_album_id_albums_table_id_fkey",
+        "n|con|public.custom_albums_table.custom_albums_table_album_id_albums_table_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.custom_albums_table",
+        "n|sch|public",
+        "n|tbl|public.albums_table",
+        "n|sch|public",
+        "n|col|public.custom_albums_table.album_id",
+        "n|col|public.albums_table.id",
+        "e|uniqueness|public.albums_table.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "custom_albums_table"
+      ],
+      "writes": [
+        "s|fk|public.custom_albums_table.custom_albums_table_created_by_users_table_id_fkey",
+        "n|fk|public.custom_albums_table.custom_albums_table_created_by_users_table_id_fkey",
+        "e|fk|public.custom_albums_table.custom_albums_table_created_by_users_table_id_fkey",
+        "n|con|public.custom_albums_table.custom_albums_table_created_by_users_table_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.custom_albums_table",
+        "n|sch|public",
+        "n|tbl|public.users_table",
+        "n|sch|public",
+        "n|col|public.custom_albums_table.created_by",
+        "n|col|public.users_table.id",
+        "e|uniqueness|public.users_table.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "custom_albums_table",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "custom_albums_table",
+        "name": "album_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "custom_albums_table",
+        "name": "artwork_id",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "custom_albums_table",
+        "name": "created_by",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "custom_albums_table",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "custom_albums_table",
+        "name": "modified_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "custom_albums_table",
+        "name": "custom_albums_artwork_id_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "artwork_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"artwork_id\" is not null",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "custom_albums_table",
+        "name": "custom_albums_table_album_id_albums_table_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "album_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "albums_table",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "custom_albums_table",
+        "name": "custom_albums_table_created_by_users_table_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "created_by"
+        ],
+        "schemaTo": "public",
+        "tableTo": "users_table",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "custom_albums_table",
+        "name": "custom_albums_table_pkey",
+        "columns": [
+          "album_id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

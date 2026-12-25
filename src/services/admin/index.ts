@@ -14,7 +14,8 @@ import { detect_version } from '../lyrics/formats';
 import { upsert_user_lyrics } from '../lyrics/user_lyrics';
 import { genius_on_demand, with_deadline } from '../lyrics/genius_server';
 import { clear_track_animated_artwork, set_track_animated_artwork } from '../animated_artwork/track';
-import { ARTWORK_SUBDIR, artwork_path, receive_video } from '../playlists/artwork';
+import { ARTWORK_SUBDIR, artwork_path, receive_image, receive_video } from '../playlists/artwork';
+import { artist_track_choices, create_album_schema, create_custom_album, set_custom_album_artwork } from './custom_albums';
 import { send_image_file } from '../playlists';
 import {
 	audit_query_schema, backpack_overview, backpack_query_schema, list_audit, remove_media, search_tracks, service_ids_batch, service_ids_batch_schema, service_ids_detail, track_detail,
@@ -119,7 +120,36 @@ admin_router.delete('/tracks/:id/animated_artwork', async (req, res) => {
 	res.json({ track_id, ...await clear_track_animated_artwork(admin.id, track_id) });
 });
 
+/** A custom album's cover: multipart with a `file` part (JPEG, PNG or WebP), stored as JPEG. */
+admin_router.put('/albums/:id/artwork', require_disk_space, async (req, res) => {
+	const admin = require_user(req);
+	let album_id: string;
+	let upload;
+	try {
+		album_id = entity_id(String(req.params.id));
+		upload = await receive_image(req, path.join(config.MEDIA_DIR, '.incoming'), config.ARTWORK_MAX_BYTES);
+	} catch (err) {
+		res.setHeader('Connection', 'close');
+		throw err;
+	}
+	try {
+		res.json(await set_custom_album_artwork(admin.id, album_id, upload.temp_path));
+	} finally {
+		await rm(upload.temp_path, { force: true });
+	}
+});
+
 admin_router.use(json_body('256kb'));
+
+/** A new album an admin makes for an artist (see custom_albums). */
+admin_router.post('/albums', async (req, res) => {
+	const admin = require_user(req);
+	res.status(201).json(await create_custom_album(admin.id, parse_body(create_album_schema, req.body)));
+});
+
+admin_router.get('/artists/:id/track_choices', async (req, res) => {
+	res.json(await artist_track_choices(entity_id(req.params.id)));
+});
 
 const id_param = z.coerce.number().int().positive();
 

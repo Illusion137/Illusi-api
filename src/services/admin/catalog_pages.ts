@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { db } from '../../db';
 import {
-	album_animated_artwork_table, album_tracks_table, albums_table, artist_albums_table, artist_release_checks_table, audit_log_table,
+	album_animated_artwork_table, album_tracks_table, albums_table, custom_albums_table, artist_albums_table, artist_release_checks_table, audit_log_table,
 	service_ids_table, similar_artists_table, track_alignment_table, track_lyrics_lookups_table, track_lyrics_table, track_play_counts_table,
 	track_sample_lookups_table, track_vocals_table, tracks_artists_table, tracks_table, user_tracks_table, users_table
 } from '../../db/schema';
@@ -46,10 +46,11 @@ export async function album_page(raw_id: string, admin_id: string) {
 		.where(or(eq(tracks_table.album_id, id), eq(album_tracks_table.album_id, id)))
 		.orderBy(sql`${album_tracks_table.track_number} asc nulls last`, asc(tracks_table.title), asc(tracks_table.id));
 	const ids = [...new Set(rows.map(r => r.id))];
-	const [views, facts, [animated], audit] = await Promise.all([
+	const [views, facts, [animated], [custom], audit] = await Promise.all([
 		track_views(db, admin_id, ids),
 		track_facts(ids),
 		db.select().from(album_animated_artwork_table).where(eq(album_animated_artwork_table.album_id, id)),
+		db.select().from(custom_albums_table).where(eq(custom_albums_table.album_id, id)),
 		recent_audit([id])
 	]);
 	return {
@@ -57,6 +58,8 @@ export async function album_page(raw_id: string, admin_id: string) {
 		redirected_from: id === raw_id ? null : raw_id,
 		tracks: in_order(ids, views).map(t => ({ ...t, user: undefined, ...facts.get(t.id) })),
 		animated_artwork_lookup: animated ?? null,
+		/** Made in the dashboard: takes an uploaded cover */
+		custom: custom ?? null,
 		audit
 	};
 }

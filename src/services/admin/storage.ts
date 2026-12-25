@@ -36,7 +36,8 @@ export const STORAGE_KINDS = {
 		file_re: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/u,
 		refs: sql`select artwork_id as file, min(created_at) as created_at from (
 			select artwork_id, created_at from tracks_table where artwork_id is not null
-			union all select artwork_id, created_at from playlists_table where artwork_id is not null) a group by artwork_id`,
+			union all select artwork_id, created_at from playlists_table where artwork_id is not null
+			union all select artwork_id, created_at from custom_albums_table where artwork_id is not null) a group by artwork_id`,
 		fix: 'clear the artwork'
 	},
 	avatars: {
@@ -358,6 +359,16 @@ export async function fix_missing(kind: StorageKind, files: string[], admin_id: 
 				}
 			} else {
 				const tables = kind === 'avatars' ? [['users_table', 'avatar_id']] : [['tracks_table', 'artwork_id'], ['playlists_table', 'artwork_id']];
+				if (kind === 'artwork') {
+					// A custom album's cover is also one of its thumbnails.
+					const albums = await tx.execute<{ album_id: string }>(sql`update custom_albums_table set artwork_id = null, modified_at = now()
+						where artwork_id = ${file} returning album_id`, 'objects');
+					for (const r of albums) {
+						await tx.execute(sql`delete from thumbnails_table where id = ${r.album_id} and url like ${`%/album_artwork/${file}`}`);
+						await audit('admin_table_edit', 'custom_albums_table', { album_id: r.album_id }, { values: { artwork_id: file } }, { changes: { artwork_id: null } });
+						changed++;
+					}
+				}
 				for (const [table, column] of tables) {
 					const rows = await tx.execute<{ id: string }>(sql`update ${sql.identifier(table)} set ${sql.identifier(column)} = null, modified_at = now()
 						where ${sql.identifier(column)} = ${file} returning id`, 'objects');
