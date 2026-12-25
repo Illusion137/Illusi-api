@@ -110,11 +110,13 @@ echo "==> dashboard"
 dc up -d --no-deps --wait --wait-timeout 90 dashboard || echo "warning: the dashboard did not become healthy (docker logs illusi-dashboard-1)" >&2
 
 echo "==> verify"
-# Through nginx: HTTPS once a certificate exists (HTTP then only redirects), plain HTTP before that.
+# Through nginx: HTTPS once a certificate exists (HTTP then only redirects), plain HTTP before that. At the address
+# nginx-proxy binds (compose.yaml): PUBLIC_IPV4 when set, since loopback isn't among them then.
+nginx_ip="${PUBLIC_IPV4:-127.0.0.1}"
 if [[ -L "$data/certs/$DOMAIN.crt" ]]; then
-	check=(curl -fsS --max-time 5 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/health")
+	check=(curl -fsS --max-time 5 --resolve "$DOMAIN:443:$nginx_ip" "https://$DOMAIN/health")
 else
-	check=(curl -fsS --max-time 5 -H "Host: $DOMAIN" "http://127.0.0.1/health")
+	check=(curl -fsS --max-time 5 -H "Host: $DOMAIN" "http://$nginx_ip/health")
 fi
 ok=0
 for _ in $(seq 1 20); do
