@@ -1,9 +1,11 @@
 import { DownloadIcon } from 'lucide-react';
 import { Mark, Mono, Panel } from '@/components/kit/kit';
 import { Ago } from '@/components/kit/time';
-import { AnimatedShape } from '@/components/entity/artwork';
+import { AnimatedShape, is_synced_animated_artwork, uploaded_artwork_url } from '@/components/entity/artwork';
 import { Button } from '@/components/ui/button';
-import type { AnimatedArtwork, Thumbnail } from '@/lib/types';
+import { track_length } from '@/lib/format_media';
+import type { AnimatedArtwork, Thumbnail, TrackAnimatedArtwork } from '@/lib/types';
+import { AnimatedArtworkUpload, RemoveAnimatedArtwork } from './animated_artwork_upload';
 import { LyricsWorkbench } from './lyrics_workbench';
 import type { LyricsLookup, LyricsVersion } from './lyrics_workbench';
 import { GeniusLookup } from './genius_lookup';
@@ -16,7 +18,14 @@ import type { TimelineData } from './timeline';
 
 export interface TrackInsight {
 	view: {
+		id: string;
+		duration_ms: number | null;
 		thumbnails: Thumbnail[];
+		/** A user's uploaded artwork (imported tracks). */
+		artwork_id: string | null;
+		artwork_edited_at: string | null;
+		/** The track's own animated artwork, uploaded here. */
+		animated_artwork: TrackAnimatedArtwork | null;
 		album: { id: string; name: string; animated_artwork: AnimatedArtwork | null } | null;
 		itunes: Record<string, unknown> | null;
 		sample_data: Record<string, number | string> | null;
@@ -139,8 +148,36 @@ export function track_art(d: TrackInsight): Thumbnail[] {
 export function ArtworkPanel({ insight: d }: { insight: TrackInsight }) {
 	const album = d.view.album;
 	const animated = album?.animated_artwork;
+	const own = d.view.animated_artwork;
+	const uploaded = d.view.artwork_id;
+	const synced = own ? is_synced_animated_artwork(own.duration_ms, d.view.duration_ms) : false;
 	return (
-		<Panel title="Artwork">
+		<Panel title="Artwork" aside={<AnimatedArtworkUpload track_id={d.view.id} duration_ms={d.view.duration_ms} replacing={own !== null} />}>
+			{(own || uploaded) && (
+				<div className="mb-3 flex flex-wrap items-end gap-3 border-b pb-3">
+					{own && (
+						<div>
+							<AnimatedShape label="track" file={own} width={own.height && own.width && own.height > own.width ? 90 : 120} rounded="rounded" labelClassName="mt-0.5 text-[10px] text-brand" />
+							<div className="mt-1 flex items-center gap-2 text-[11px]">
+								<span className="font-mono text-muted-foreground">{track_length(own.duration_ms)}</span>
+								<Mark tone={synced ? 'ok' : 'idle'}>{synced ? 'in step with the track' : 'loops'}</Mark>
+								<RemoveAnimatedArtwork track_id={d.view.id} />
+							</div>
+						</div>
+					)}
+					{uploaded && (
+						<a href={uploaded_artwork_url(uploaded)} target="_blank" rel="noopener noreferrer" className="group" title="Uploaded by a user">
+							{/* eslint-disable-next-line @next/next/no-img-element -- served by the API through the relay */}
+							<img src={uploaded_artwork_url(uploaded)} alt="" loading="lazy" className="size-[120px] rounded border object-cover group-hover:border-brand" />
+							<div className="mt-0.5 font-mono text-[10px] text-brand">uploaded{d.view.artwork_edited_at && <> · <Ago value={d.view.artwork_edited_at} /></>}</div>
+						</a>
+					)}
+					<p className="max-w-[260px] text-[12px] text-muted-foreground">
+						{own ? 'The app shows the track\'s animated artwork over the album\'s cover' : 'The app shows the uploaded artwork over the catalog\'s'}
+						{own && synced && ', seeking and pausing with the track like a music video'}.
+					</p>
+				</div>
+			)}
 			<div className="flex flex-wrap items-end gap-3">
 				{track_art(d).map(t => (
 					<a key={t.url} href={t.url} target="_blank" rel="noopener noreferrer" className="group" title={t.url}>
@@ -155,7 +192,7 @@ export function ArtworkPanel({ insight: d }: { insight: TrackInsight }) {
 				{animated?.tall && (
 					<AnimatedShape label="tall" file={animated.tall} width={80} bg_color={animated.bg_color} rounded="rounded" labelClassName="mt-0.5 text-[10px] text-brand" />
 				)}
-				{track_art(d).length === 0 && !animated?.square && !animated?.tall && <p className="text-muted-foreground">No artwork.</p>}
+				{track_art(d).length === 0 && !animated?.square && !animated?.tall && !own && !uploaded && <p className="text-muted-foreground">No artwork.</p>}
 			</div>
 		</Panel>
 	);

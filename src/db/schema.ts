@@ -591,6 +591,22 @@ export const tracks_table = pgTable('tracks_table', {
 	index('tracks_artwork_id_idx').on(table.artwork_id).where(sql`${table.artwork_id} is not null`),
 	index('tracks_search_title_trgm_idx').using('gin', table.search_title.op('gin_trgm_ops'))
 ]);
+/**
+ * A track's own animated artwork, uploaded from the dashboard: `<uuid>.mp4` (H.264, no audio) under
+ * `MEDIA_DIR/animated_artwork/`, public at `GET /animated_artwork/:file_id` like the album covers. Clients show it
+ * instead of the album's cover; one about as long as the track plays in step with it, like a music video.
+ */
+export const track_animated_artwork_table = pgTable('track_animated_artwork_table', {
+	track_id: uuid().primaryKey().references(() => tracks_table.id, { onDelete: 'cascade' }),
+	file_id: varchar({ length: 64 }).notNull(),
+	width: integer(),
+	height: integer(),
+	duration_ms: integer().notNull(),
+	uploaded_by: uuid().references(() => users_table.id, { onDelete: 'set null' }),
+	...timestamps
+}, table => [
+	index('track_animated_artwork_file_id_idx').on(table.file_id)
+]);
 export const tracks_artists_table = pgTable('tracks_artists_table', {
 	artist_id: uuid().notNull().references(() => artists_table.id, { onDelete: 'cascade' }),
 	track_id: uuid().notNull().references(() => tracks_table.id, { onDelete: 'cascade' }),

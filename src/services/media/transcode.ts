@@ -177,3 +177,67 @@ export async function remux_video(input: string, output: string): Promise<void> 
 		throw err;
 	}
 }
+
+export interface VideoInfo {
+	codec: string | null;
+	width: number | null;
+	height: number | null;
+	duration_ms: number | null;
+}
+
+/** First video stream's codec and size, and the container's duration, via one ffprobe call. */
+export async function video_info(input: string): Promise<VideoInfo> {
+	const out = await run('ffprobe', [
+		'-v', 'error', '-select_streams', 'v:0',
+		'-show_entries', 'stream=codec_name,width,height:format=duration',
+		'-of', 'json', input
+	], config.MEDIA_TRANSCODE_TIMEOUT_MS);
+	const parsed = JSON.parse(out) as { streams?: { codec_name?: string; width?: number; height?: number }[]; format?: { duration?: string } };
+	const stream = parsed.streams?.[0];
+	const duration = parsed.format?.duration === undefined ? NaN : Number(parsed.format.duration);
+	return {
+		codec: stream?.codec_name?.trim() || null,
+		width: stream?.width ?? null,
+		height: stream?.height ?? null,
+		duration_ms: Number.isFinite(duration) && duration > 0 ? Math.round(duration * 1000) : null
+	};
+}
+
+/**
+ * Turns an uploaded video (MP4, MOV, WebM, GIF…) into what the players loop: a plain H.264 MP4, first video stream
+ * only, no audio or metadata, index at the front, no larger than `max_px` on either side. H.264 that already fits is
+ * remuxed without re-encoding. Returns the output's size and length; undecodable input is a 422, the caller owns both files.
+ */
+export async function encode_artwork_video(input: string, output: string, max_px: number): Promise<VideoInfo & { duration_ms: number }> {
+	try {
+		const info = await with_slot(async () => {
+			const probed = await video_info(input).catch((err: unknown) => {
+				throw err instanceof ProcessError ? new HttpError(422, 'could not decode video', { detail: err.message }) : err;
+			});
+			if (probed.codec === null) throw new HttpError(422, 'no video stream found');
+			const px = Math.max(16, Math.floor(max_px));
+			const fits = probed.width !== null && probed.height !== null && probed.width <= px && probed.height <= px;
+			// Even sides: yuv420p H.264 needs them.
+			const scale = `scale=w='min(${px},iw)':h='min(${px},ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p`;
+			const encode = probed.codec === 'h264' && fits
+				? ['-c:v', 'copy']
+				: ['-vf', scale, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-profile:v', 'high'];
+			await run('ffmpeg', [
+				'-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+				'-i', input,
+				'-map', '0:v:0', ...encode, '-an', '-sn', '-dn', '-map_metadata', '-1',
+				'-movflags', '+faststart', '-f', 'mp4', output
+			], config.MEDIA_TRANSCODE_TIMEOUT_MS);
+			return video_info(output);
+		});
+		if (info.duration_ms === null) throw new HttpError(422, 'could not read the video\'s length');
+		return { ...info, duration_ms: info.duration_ms };
+	} catch (err) {
+		await rm(output, { force: true });
+		if (err instanceof ProcessError) {
+			if (err.timed_out) throw new HttpError(503, 'video processing timed out');
+			throw new HttpError(422, 'could not decode video', { detail: err.message });
+		}
+		throw err;
+	}
+}

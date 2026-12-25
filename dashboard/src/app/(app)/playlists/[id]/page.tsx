@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Empty, KV, Mark, Mono, PageHeader, Panel } from '@/components/kit/kit';
 import { Ago } from '@/components/kit/time';
+import { uploaded_artwork_url } from '@/components/entity/artwork';
 import { api } from '@/lib/server/api';
 import { cn } from '@/lib/utils';
 import { RepairButton } from './repair';
@@ -9,7 +10,7 @@ import { RepairButton } from './repair';
 export const metadata: Metadata = { title: 'Playlist' };
 
 interface Detail {
-	playlist: { id: string; title: string; description: string | null; user_id: string; username: string; email: string; pinned: boolean; archived: boolean; public: boolean; deleted: boolean; sort_mode: string | null; created_at: string; modified_at: string };
+	playlist: { id: string; title: string; description: string | null; user_id: string; username: string; email: string; pinned: boolean; archived: boolean; public: boolean; deleted: boolean; sort_mode: string | null; artwork_id: string | null; artwork_edited_at: string | null; created_at: string; modified_at: string };
 	rules: { kind: 'playlist' | 'search'; id: number; ref_id: string | null; ref_title: string | null; ref_deleted: boolean; ref_owner_differs: boolean; query: string | null; mode: string | null; deleted: boolean }[];
 	own_tracks: { id: string; title: string; artists: string | null; added_at: string }[];
 	inherited_by: { id: string; title: string; deleted: boolean }[];
@@ -44,6 +45,13 @@ export default async function PlaylistPage({ params }: PageProps<'/playlists/[id
 			<div className="mb-4 grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
 				<div className="space-y-4">
 					<Panel title="Playlist">
+						{p.artwork_id && (
+							<a href={uploaded_artwork_url(p.artwork_id)} target="_blank" rel="noopener noreferrer" className="group mb-3 inline-block" title="Uploaded by the owner">
+								{/* eslint-disable-next-line @next/next/no-img-element -- served by the API through the relay */}
+								<img src={uploaded_artwork_url(p.artwork_id)} alt="" className="size-32 rounded-md border object-cover group-hover:border-brand" />
+								<div className="mt-0.5 font-mono text-[10px] text-brand">uploaded{p.artwork_edited_at && <> · <Ago value={p.artwork_edited_at} /></>}</div>
+							</a>
+						)}
 						<KV rows={[
 							['Id', <Mono key="id">{p.id}</Mono>],
 							['Description', p.description],

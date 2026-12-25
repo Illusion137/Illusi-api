@@ -56,12 +56,26 @@ export async function remove_artwork_files(artwork_ids: readonly (string | null)
 	await delete_remote_media(removed);
 }
 
-/** Passes bytes through after checking the first ones are an image. */
-class SniffImage extends Transform {
+export type VideoKind = 'mp4' | 'webm' | 'gif';
+
+/** Identifies an uploaded video (MOV counts as MP4) from its leading bytes. */
+export function sniff_video(buf: Buffer): VideoKind | null {
+	if (buf.length >= 8 && buf.toString('latin1', 4, 8) === 'ftyp') return 'mp4';
+	if (buf.length >= 4 && buf.subarray(0, 4).equals(Buffer.from([0x1A, 0x45, 0xDF, 0xA3]))) return 'webm';
+	if (buf.length >= 6 && /^GIF8[79]a$/u.test(buf.toString('latin1', 0, 6))) return 'gif';
+	return null;
+}
+
+/** Passes bytes through after checking the first ones are of a kind `sniff` knows. */
+class Sniff<K extends string> extends Transform {
 	size = 0;
-	kind: ImageKind | null = null;
+	kind: K | null = null;
 	private head: Buffer[] = [];
 	private head_size = 0;
+
+	constructor(private readonly sniff: (buf: Buffer) => K | null, private readonly unsupported: string) {
+		super();
+	}
 
 	override _transform(chunk: Buffer, _enc: BufferEncoding, cb: (err?: Error | null) => void) {
 		this.size += chunk.length;
@@ -82,20 +96,32 @@ class SniffImage extends Transform {
 	private decide(): Error | null {
 		const head = Buffer.concat(this.head);
 		this.head = [];
-		this.kind = sniff_image(head);
-		if (this.kind === null) return new HttpError(415, 'unsupported image type: expected jpeg, png or webp');
+		this.kind = this.sniff(head);
+		if (this.kind === null) return new HttpError(415, this.unsupported);
 		this.push(head);
 		return null;
 	}
 }
 
-export interface ReceivedImage { temp_path: string; kind: ImageKind; fields: Partial<Record<string, string>> }
+export interface ReceivedFile<K extends string> { temp_path: string; kind: K; fields: Partial<Record<string, string>> }
+export type ReceivedImage = ReceivedFile<ImageKind>;
 
 /**
  * Streams the `file` part of a multipart request into `dir` (sniffed, size-limited) and collects the text fields.
  * On failure the temp file is removed and an HttpError is thrown.
  */
 export async function receive_image(req: Request, dir: string, max_bytes: number): Promise<ReceivedImage> {
+	return receive_file(req, dir, max_bytes, sniff_image, 'unsupported image type: expected jpeg, png or webp', 'image too large');
+}
+
+/** `receive_image` for a video: MP4, MOV, WebM or GIF. */
+export async function receive_video(req: Request, dir: string, max_bytes: number): Promise<ReceivedFile<VideoKind>> {
+	return receive_file(req, dir, max_bytes, sniff_video, 'unsupported video type: expected mp4, mov, webm or gif', 'video too large');
+}
+
+async function receive_file<K extends string>(
+	req: Request, dir: string, max_bytes: number, sniff: (buf: Buffer) => K | null, unsupported: string, too_large: string
+): Promise<ReceivedFile<K>> {
 	await mkdir(dir, { recursive: true });
 	let bb: busboy.Busboy;
 	try {
@@ -103,9 +129,9 @@ export async function receive_image(req: Request, dir: string, max_bytes: number
 	} catch {
 		throw new HttpError(400, 'expected multipart/form-data');
 	}
-	return new Promise<ReceivedImage>((resolve, reject) => {
+	return new Promise<ReceivedFile<K>>((resolve, reject) => {
 		const fields: Partial<Record<string, string>> = {};
-		let file_task: Promise<{ temp_path: string; kind: ImageKind }> | undefined;
+		let file_task: Promise<{ temp_path: string; kind: K }> | undefined;
 		let file_stream: Readable | undefined;
 		let settled = false;
 
@@ -121,8 +147,8 @@ export async function receive_image(req: Request, dir: string, max_bytes: number
 
 		const write = async (file: Readable) => {
 			const temp_path = path.join(dir, `${randomUUID()}.part`);
-			const sniffer = new SniffImage();
-			file.once('limit', () => { sniffer.destroy(new HttpError(413, 'image too large', { max_bytes })); });
+			const sniffer = new Sniff(sniff, unsupported);
+			file.once('limit', () => { sniffer.destroy(new HttpError(413, too_large, { max_bytes })); });
 			try {
 				await pipeline(file, sniffer, createWriteStream(temp_path, { flags: 'wx' }));
 				if (sniffer.size === 0) throw new HttpError(400, 'empty file');

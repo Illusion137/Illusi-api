@@ -12,6 +12,8 @@ import type { ServiceIdColumn } from '../../core/service_ids';
 import { best_thumbnail } from '../../core/thumbnails';
 import { animated_artwork_of } from '../animated_artwork/store';
 import type { AnimatedArtwork } from '../animated_artwork/store';
+import { track_animated_artwork_of } from '../animated_artwork/track';
+import type { TrackAnimatedArtwork } from '../animated_artwork/track';
 import { resolve_playlist_track_ids } from '../playlists';
 import { load_album_bundles, load_artist_bundles, load_track_bundles } from '../sync/rows';
 import { empty_rows } from '../sync/types';
@@ -57,6 +59,11 @@ export interface TrackView extends TrackRow {
 	/** The track's media (its first upload, which sticks), streamable through `GET /media/:resource_id` */
 	resource_id: string | null;
 	has_lyrics: boolean;
+	/**
+	 * The track's own animated artwork (uploaded from the dashboard), shown instead of the album's. One about as long
+	 * as the track plays in step with it, like a music video.
+	 */
+	animated_artwork: TrackAnimatedArtwork | null;
 	user: UserTrackOverlay | null;
 	redirected_from?: string;
 }
@@ -140,7 +147,7 @@ export async function track_views(ex: Executor, user_id: string, track_ids: read
 	if (rows.tracks.length === 0) return out;
 
 	const album_ids = [...new Set(rows.tracks.flatMap(t => (t.album_id ? [t.album_id] : [])))];
-	const [artists, albums, overlay, plays, media, lyrics, animated] = await all_queries(ex, [
+	const [artists, albums, overlay, plays, media, lyrics, animated, own_animated] = await all_queries(ex, [
 		artist_refs(ex, rows.tracks_artists.map(r => r.artist_id)),
 		album_ids.length === 0
 			? Promise.resolve([])
@@ -155,7 +162,8 @@ export async function track_views(ex: Executor, user_id: string, track_ids: read
 		ex.select({ track_id: media_table.track_id, resource_id: media_table.resource_id }).from(media_table)
 			.where(inArray(media_table.track_id, ids)).orderBy(asc(media_table.created_at), asc(media_table.id)),
 		ex.selectDistinct({ track_id: track_lyrics_table.track_id }).from(track_lyrics_table).where(inArray(track_lyrics_table.track_id, ids)),
-		animated_artwork_of(ex, album_ids)
+		animated_artwork_of(ex, album_ids),
+		track_animated_artwork_of(ex, ids)
 	]);
 
 	const parts = common_parts(rows);
@@ -188,6 +196,7 @@ export async function track_views(ex: Executor, user_id: string, track_ids: read
 			has_media: media_by_track.has(track.id),
 			resource_id: media_by_track.get(track.id) ?? null,
 			has_lyrics: with_lyrics.has(track.id),
+			animated_artwork: own_animated.get(track.id) ?? null,
 			user: library
 				? {
 						title: library.title,

@@ -1,7 +1,11 @@
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
+import { config } from '../../config';
 import { db } from '../../db';
+import { require_disk_space } from '../../core/disk';
 import { PendingEvents } from '../../core/events';
 import { HttpError, json_body, parse_body, require_user } from '../../core/http';
 import { resolve_redirect } from '../../core/redirects';
@@ -9,6 +13,9 @@ import { tracks_table } from '../../db/schema';
 import { detect_version } from '../lyrics/formats';
 import { upsert_user_lyrics } from '../lyrics/user_lyrics';
 import { genius_on_demand, with_deadline } from '../lyrics/genius_server';
+import { clear_track_animated_artwork, set_track_animated_artwork } from '../animated_artwork/track';
+import { ARTWORK_SUBDIR, artwork_path, receive_video } from '../playlists/artwork';
+import { send_image_file } from '../playlists';
 import {
 	audit_query_schema, backpack_overview, backpack_query_schema, list_audit, remove_media, search_tracks, service_ids_batch, service_ids_batch_schema, service_ids_detail, track_detail,
 	tracks_query_schema
@@ -81,6 +88,35 @@ admin_router.post('/tracks/:id/lyrics/genius', async (req, res) => {
 	// Under the dashboard proxy's 60 s; a slower lookup (a sidecar's browser launch, a challenge) answers 'pending' and stores later.
 	const outcome = await with_deadline(runner.run(admin, track_id, true), ADMIN_GENIUS_WAIT_MS);
 	res.json({ track_id, outcome });
+});
+
+/**
+ * The track's own animated artwork: multipart with a `file` part (MP4, MOV, WebM or GIF), encoded to H.264 and shown
+ * instead of the album's cover. Before the body parser, like lyrics.
+ */
+admin_router.put('/tracks/:id/animated_artwork', require_disk_space, async (req, res) => {
+	const admin = require_user(req);
+	let track_id: string;
+	let upload;
+	try {
+		track_id = await resolve_redirect(db, entity_id(String(req.params.id)));
+		upload = await receive_video(req, path.join(config.MEDIA_DIR, '.incoming'), config.ANIMATED_ARTWORK_UPLOAD_MAX_BYTES);
+	} catch (err) {
+		// The body may not have been read; don't let the client keep sending it.
+		res.setHeader('Connection', 'close');
+		throw err;
+	}
+	try {
+		res.json({ track_id, animated_artwork: await set_track_animated_artwork(admin.id, track_id, upload.temp_path) });
+	} finally {
+		await rm(upload.temp_path, { force: true });
+	}
+});
+
+admin_router.delete('/tracks/:id/animated_artwork', async (req, res) => {
+	const admin = require_user(req);
+	const track_id = await resolve_redirect(db, entity_id(req.params.id));
+	res.json({ track_id, ...await clear_track_animated_artwork(admin.id, track_id) });
 });
 
 admin_router.use(json_body('256kb'));
@@ -249,6 +285,13 @@ admin_router.post('/entities/merge', async (req, res) => {
 
 admin_router.get('/tracks/:id', async (req, res) => {
 	res.json(await track_detail(req.params.id));
+});
+
+/** Any uploaded artwork file, a track's or a playlist's (private ones included), for the dashboard's pages. */
+admin_router.get('/artwork/:artwork_id', async (req, res) => {
+	const file = artwork_path(req.params.artwork_id);
+	if (file === null) throw new HttpError(400, 'invalid artwork id');
+	await send_image_file(req, res, { id: req.params.artwork_id, file, subdir: ARTWORK_SUBDIR, type: 'image/jpeg' });
 });
 
 admin_router.get('/service_ids/:id', async (req, res) => {

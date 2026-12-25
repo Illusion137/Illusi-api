@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { normalize_image } from '../media/transcode';
-import { artwork_path, is_valid_artwork_id, sniff_image } from './artwork';
+import { artwork_path, is_valid_artwork_id, sniff_image, sniff_video } from './artwork';
 
 describe('sniff_image', () => {
 	it('detects jpeg, png and webp by magic bytes only', () => {
@@ -18,6 +18,21 @@ describe('sniff_image', () => {
 		expect(sniff_image(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>', 'latin1'))).toBeNull();
 		expect(sniff_image(Buffer.from([0xFF, 0xD8]))).toBeNull();
 		expect(sniff_image(Buffer.alloc(0))).toBeNull();
+	});
+});
+
+describe('sniff_video', () => {
+	it('detects mp4/mov, webm and gif by magic bytes only', () => {
+		expect(sniff_video(Buffer.from('\x00\x00\x00\x20ftypisom', 'latin1'))).toBe('mp4');
+		expect(sniff_video(Buffer.from('\x00\x00\x00\x14ftypqt  ', 'latin1'))).toBe('mp4');
+		expect(sniff_video(Buffer.from([0x1A, 0x45, 0xDF, 0xA3, 0x9F]))).toBe('webm');
+		expect(sniff_video(Buffer.from('GIF89a', 'latin1'))).toBe('gif');
+	});
+	it('rejects everything else', () => {
+		expect(sniff_video(Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]))).toBeNull();
+		expect(sniff_video(Buffer.from('RIFF\x10\x00\x00\x00AVI ', 'latin1'))).toBeNull();
+		expect(sniff_video(Buffer.from('ftyp', 'latin1'))).toBeNull();
+		expect(sniff_video(Buffer.alloc(0))).toBeNull();
 	});
 });
 

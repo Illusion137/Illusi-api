@@ -7,14 +7,15 @@ export class ClientApiError extends Error {
 
 type Query = Record<string, string | number | boolean | null | undefined>;
 
+/** `body` goes as JSON, or as multipart when it's a FormData (the browser sets the boundary). */
 export async function admin<T>(path: string, init: { method?: string; query?: Query; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
 	const params = new URLSearchParams();
 	for (const [k, v] of Object.entries(init.query ?? {})) if (v !== undefined && v !== null && v !== '') params.set(k, String(v));
 	const qs = params.size ? `?${params}` : '';
 	const res = await fetch(`/api/admin${path}${qs}`, {
 		method: init.method ?? 'GET',
-		headers: init.body === undefined ? {} : { 'content-type': 'application/json' },
-		body: init.body === undefined ? undefined : JSON.stringify(init.body),
+		headers: init.body === undefined || init.body instanceof FormData ? {} : { 'content-type': 'application/json' },
+		body: init.body === undefined ? undefined : init.body instanceof FormData ? init.body : JSON.stringify(init.body),
 		signal: init.signal
 	});
 	if (res.status === 401) {

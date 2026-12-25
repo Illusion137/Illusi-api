@@ -117,6 +117,8 @@ const schema = z.object({
 	ANIMATED_ARTWORK_IDLE_MIN: num(60),
 	/** Longest side of the rendition kept (the largest H.264 one at or under this). */
 	ANIMATED_ARTWORK_MAX_PX: num(1080),
+	/** Largest animated artwork upload accepted from the dashboard (encoded down to ANIMATED_ARTWORK_MAX_PX). */
+	ANIMATED_ARTWORK_UPLOAD_MAX_BYTES: num(200 * 1024 * 1024),
 	/** Recheck an album with a cover after this many days, one without after ANIMATED_ARTWORK_RECHECK_NONE_DAYS. */
 	ANIMATED_ARTWORK_RECHECK_FOUND_DAYS: num(90),
 	ANIMATED_ARTWORK_RECHECK_NONE_DAYS: num(30),

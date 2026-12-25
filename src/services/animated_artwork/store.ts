@@ -3,7 +3,7 @@ import path from 'node:path';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { config } from '../../config';
 import type { Executor } from '../../db';
-import { album_animated_artwork_table } from '../../db/schema';
+import { album_animated_artwork_table, track_animated_artwork_table } from '../../db/schema';
 import { delete_remote_media } from '../media/remote';
 import { logger } from '../../core/log';
 
@@ -112,9 +112,12 @@ export async function animated_artwork_counts(ex: Executor) {
 	return Object.fromEntries(rows.map(r => [r.status, r.n])) as Partial<Record<typeof rows[number]['status'], number>>;
 }
 
-/** Is `file_id` one of a stored cover's files? */
+/** Is `file_id` one of a stored cover's files, an album's or a track's own? */
 export async function is_stored_file(ex: Executor, file_id: string): Promise<boolean> {
 	const [row] = await ex.select({ album_id: album_animated_artwork_table.album_id }).from(album_animated_artwork_table)
 		.where(sql`${album_animated_artwork_table.square_id} = ${file_id} or ${album_animated_artwork_table.tall_id} = ${file_id}`).limit(1);
-	return row !== undefined;
+	if (row) return true;
+	const [track] = await ex.select({ track_id: track_animated_artwork_table.track_id }).from(track_animated_artwork_table)
+		.where(eq(track_animated_artwork_table.file_id, file_id)).limit(1);
+	return track !== undefined;
 }

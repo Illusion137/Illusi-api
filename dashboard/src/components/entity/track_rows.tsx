@@ -25,7 +25,7 @@ export function TrackRows({ tracks, numbered, show_art }: { tracks: CatalogTrack
 					{tracks.map((t, i) => (
 						<tr key={t.id} className="border-b last:border-0 hover:bg-accent/40">
 							<td className="px-4 py-1.5 font-mono text-[12px] text-muted-foreground">
-								{show_art ? <Cover thumbnails={t.thumbnails} size={32} rounded="rounded" /> : numbered ? (t.track_number ?? i + 1) : null}
+								{show_art ? <Cover thumbnails={t.thumbnails} artwork_id={t.artwork_id} size={32} rounded="rounded" /> : numbered ? (t.track_number ?? i + 1) : null}
 							</td>
 							<td className="px-2 py-1.5">
 								<Link href={`/tracks/${t.id}`} className="font-medium hover:underline">{t.title}</Link>

@@ -6,6 +6,10 @@ const nextConfig: NextConfig = {
 	// This folder is the app's root, not the repo's (whose lockfile Next would pick): server.js at the top of standalone/.
 	outputFileTracingRoot: import.meta.dirname,
 	poweredByHeader: false,
+	experimental: {
+		// The proxy (src/proxy.ts) buffers request bodies up to this; animated artwork uploads go up to the API's 200 MB.
+		proxyClientMaxBodySize: '210mb'
+	},
 	devIndicators: { position: 'bottom-right' },
 	turbopack: {
 		root: import.meta.dirname,

@@ -1,5 +1,5 @@
 import { cn } from '@/lib/utils';
-import type { AnimatedArtwork, Thumbnail } from '@/lib/types';
+import type { AnimatedArtwork, Thumbnail, TrackAnimatedArtwork } from '@/lib/types';
 
 /** The largest thumbnail no bigger than `size` px (or the largest there is). */
 export function pick_thumbnail(thumbnails: Thumbnail[], size: number): Thumbnail | null {
@@ -10,6 +10,20 @@ export function pick_thumbnail(thumbnails: Thumbnail[], size: number): Thumbnail
 
 export function animated_url(file_id: string): string {
 	return `/api/stream/animated_artwork/${file_id}`;
+}
+
+/** A user's uploaded artwork (a track's or a playlist's), through the admin relay so private ones show too. */
+export function uploaded_artwork_url(artwork_id: string): string {
+	return `/api/admin/artwork/${encodeURIComponent(artwork_id)}`;
+}
+
+/**
+ * Whether a track's animated artwork is about as long as the track, so the app plays it in step with the track like a
+ * music video instead of looping it. Same rule as lib-origin's `is_synced_animated_artwork`.
+ */
+export function is_synced_animated_artwork(video_ms: number, track_ms: number | null | undefined): boolean {
+	if (!track_ms || track_ms <= 0) return false;
+	return Math.abs(video_ms - track_ms) <= Math.max(2_000, track_ms * 0.02);
 }
 
 export interface AnimatedShapeFile {
@@ -49,14 +63,27 @@ export function AnimatedShape({
 	);
 }
 
-/** Cover art: the animated square cover when there is one (muted, looping), else the best thumbnail. */
-export function Cover({ thumbnails, animated, size, className, rounded = 'rounded-md' }: { thumbnails: Thumbnail[]; animated?: AnimatedArtwork | null; size: number; className?: string; rounded?: string }) {
-	const thumb = pick_thumbnail(thumbnails, size);
+/**
+ * Cover art, the way the app picks it: the track's own animated artwork, then the album's animated square cover (both
+ * muted, looping), then a user's uploaded artwork, then the best thumbnail.
+ */
+export function Cover({ thumbnails, animated, track_animated, artwork_id, size, className, rounded = 'rounded-md' }: {
+	thumbnails: Thumbnail[];
+	animated?: AnimatedArtwork | null;
+	track_animated?: TrackAnimatedArtwork | null;
+	artwork_id?: string | null;
+	size: number;
+	className?: string;
+	rounded?: string;
+}) {
+	const best = pick_thumbnail(thumbnails, size);
+	const thumb = artwork_id ? { url: uploaded_artwork_url(artwork_id) } : best;
 	const style = { width: size, height: size, background: animated?.bg_color ? `#${animated.bg_color}` : undefined };
-	if (animated?.square) {
+	const video = track_animated?.file_id ?? animated?.square?.file_id;
+	if (video) {
 		return (
 			<video
-				src={animated_url(animated.square.file_id)}
+				src={animated_url(video)}
 				poster={thumb?.url}
 				autoPlay
 				muted

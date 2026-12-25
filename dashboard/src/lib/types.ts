@@ -129,12 +129,16 @@ export interface AnimatedArtwork {
 	tall: { file_id: string; width: number | null; height: number | null } | null;
 	bg_color: string | null;
 }
+/** A track's own animated artwork, uploaded from the track page; shown instead of the album's cover. */
+export interface TrackAnimatedArtwork { file_id: string; width: number | null; height: number | null; duration_ms: number }
 export interface ArtistRef { id: string; name: string }
 
 export interface CatalogTrack {
 	id: string; title: string; duration_ms: number | null; explicit: boolean | null; backpacked: boolean;
 	artists: ArtistRef[]; track_number: number | null; service_ids: Record<string, string | number | null>;
 	thumbnails: Thumbnail[]; has_media: boolean; has_lyrics: boolean; resource_id: string | null;
+	/** A user's uploaded artwork (imported tracks), a file under the API's `artwork/`. */
+	artwork_id: string | null; animated_artwork: TrackAnimatedArtwork | null;
 	sample_data: { mood: string; tempo: number; key: string } | null;
 	plays?: number; listeners?: number; lyrics?: number;
 }

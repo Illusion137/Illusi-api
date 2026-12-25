@@ -52,8 +52,9 @@ export const STORAGE_KINDS = {
 		file_re: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.mp4$/u,
 		refs: sql`select file, min(created_at) as created_at from (
 			select square_id as file, modified_at as created_at from album_animated_artwork_table where square_id is not null
-			union all select tall_id, modified_at from album_animated_artwork_table where tall_id is not null) a group by file`,
-		fix: 'look the cover up again'
+			union all select tall_id, modified_at from album_animated_artwork_table where tall_id is not null
+			union all select file_id, created_at from track_animated_artwork_table) a group by file`,
+		fix: 'look the cover up again (a track\'s uploaded one is removed)'
 	}
 } as const;
 export type StorageKind = keyof typeof STORAGE_KINDS;
@@ -347,6 +348,12 @@ export async function fix_missing(kind: StorageKind, files: string[], admin_id: 
 				for (const r of rows) {
 					const { album_id, ...before } = r;
 					await audit('admin_table_edit', 'album_animated_artwork_table', { album_id }, { values: before }, { changes: { next_check_at: 'now', source: null } });
+					changed++;
+				}
+				// A track's upload can't be fetched again: its row goes, so the album's cover shows.
+				const uploads = await tx.execute(sql`delete from track_animated_artwork_table where file_id = ${file} returning *`, 'objects');
+				for (const row of uploads) {
+					await audit('admin_table_delete', 'track_animated_artwork_table', { track_id: row.track_id }, { row: JSON.parse(JSON.stringify(row)) as unknown }, {});
 					changed++;
 				}
 			} else {

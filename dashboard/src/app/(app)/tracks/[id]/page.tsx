@@ -43,7 +43,7 @@ export default async function TrackPage({ params }: PageProps<'/tracks/[id]'>) {
 		<PlaybackProvider src={resource ? `/api/stream/media/${resource}` : null} duration_ms={t.duration_ms ?? 0}>
 			<nav className="mb-2 text-[12px] text-muted-foreground"><Link href="/tracks" className="hover:text-foreground">Tracks</Link> / <Mono>{short_id(t.id)}</Mono></nav>
 			<div className="mb-6 flex flex-wrap items-end gap-5">
-				<Cover thumbnails={track_art(insight)} animated={insight.view.album?.animated_artwork} size={120} rounded="rounded-lg" />
+				<Cover thumbnails={track_art(insight)} animated={insight.view.album?.animated_artwork} track_animated={insight.view.animated_artwork} artwork_id={insight.view.artwork_id} size={120} rounded="rounded-lg" />
 				<div className="min-w-0 flex-1">
 					<h1 className="text-[22px] font-semibold tracking-[-0.01em]">{t.title}</h1>
 					<div className="mt-0.5 text-muted-foreground">
