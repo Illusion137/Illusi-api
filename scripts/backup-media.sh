@@ -48,12 +48,13 @@ immutable='Cache-Control: public, max-age=31536000, immutable'
 # The type the API serves the file with from disk (MIME_BY_EXT), so moving a file doesn't change how it plays.
 audio_type='Content-Type: audio/mp4'
 
-# The api container (uid 1000) owns the media files.
+# The api container (uid 1000) owns the media files. A push stops starting uploads after 20 minutes (the timer runs it
+# again every 15), so a slow bucket gets a bounded run, never a stuck one.
 case "$mode" in
 	push)
 		s3_rclone "$media" rw 1000:1000 move /local "$remote" "${filters[@]}" --filter '+ *.m4a' --filter '- *' \
-			--header-upload "$audio_type" --header-upload "$immutable" --immutable --fast-list --transfers 4 --stats 0 -v
-		s3_rclone "$media" rw 1000:1000 move /local "$remote" "${filters[@]}" --header-upload "$immutable" --immutable --fast-list --transfers 4 --stats 0 -v
+			--header-upload "$audio_type" --header-upload "$immutable" --immutable --fast-list --transfers 4 --max-duration 20m --stats 0 -v
+		s3_rclone "$media" rw 1000:1000 move /local "$remote" "${filters[@]}" --header-upload "$immutable" --immutable --fast-list --transfers 4 --max-duration 20m --stats 0 -v
 		;;
 	headers)
 		# An S3 copy onto itself with REPLACE rewrites only the object's headers; rclone can't, the AWS CLI can.

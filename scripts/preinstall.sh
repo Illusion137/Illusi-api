@@ -199,6 +199,8 @@ Type=oneshot
 User=$APP_USER
 WorkingDirectory=$APP_DIR
 ExecStart=$APP_DIR/scripts/cron.sh media-backup -- $APP_DIR/scripts/backup-media.sh
+# A run that hangs anyway is stopped (s3_rclone kills its container too), and the timer starts a fresh one.
+RuntimeMaxSec=45min
 EOF
 cat > /etc/systemd/system/illusi-media-backup.timer <<'EOF'
 [Unit]

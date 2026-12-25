@@ -40,13 +40,25 @@ s3_remote() {
 }
 
 # `s3_rclone <host dir> <ro|rw> <uid:gid> rclone args...`: the host dir is mounted at /local.
+#
+# A struggling bucket fails a run fast instead of keeping it busy: rclone's defaults wait 5 minutes on a stalled request
+# and the S3 client retries each one 10 times, which once kept a media backup sending requests for 13 hours. The
+# container also dies with its caller: killing `docker run` alone (a timeout, systemd, a dropped ssh) leaves it running.
 s3_rclone() {
-	local dir="$1" mode="$2" user="$3" p s envs=()
+	local dir="$1" mode="$2" user="$3" p s envs=() name status=0
 	shift 3
 	for p in BACKUP MEDIA; do
 		for s in TYPE PROVIDER ENDPOINT ACCESS_KEY_ID SECRET_ACCESS_KEY FORCE_PATH_STYLE NO_CHECK_BUCKET; do
 			envs+=(-e "RCLONE_CONFIG_${p}_$s")
 		done
 	done
-	docker run --rm -i --user "$user" -v "$dir:/local:$mode" "${envs[@]}" -e RCLONE_CONFIG=/dev/null "$RCLONE_IMAGE" "$@"
+	name="illusi-rclone-$$-$RANDOM"
+	# Waiting on a background job lets the trap run as soon as the signal arrives, not after rclone exits.
+	trap 'docker kill "'"$name"'" >/dev/null 2>&1; exit 143' TERM INT HUP
+	docker run --rm -i --name "$name" --user "$user" -v "$dir:/local:$mode" "${envs[@]}" -e RCLONE_CONFIG=/dev/null \
+		-e RCLONE_TIMEOUT=60s -e RCLONE_CONTIMEOUT=15s -e RCLONE_LOW_LEVEL_RETRIES=3 -e RCLONE_RETRIES=2 -e RCLONE_RETRIES_SLEEP=10s \
+		"$RCLONE_IMAGE" "$@" <&0 &
+	wait $! || status=$?
+	trap - TERM INT HUP
+	return "$status"
 }
