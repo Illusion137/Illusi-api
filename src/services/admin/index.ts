@@ -15,7 +15,11 @@ import { upsert_user_lyrics } from '../lyrics/user_lyrics';
 import { genius_on_demand, with_deadline } from '../lyrics/genius_server';
 import { clear_track_animated_artwork, set_track_animated_artwork } from '../animated_artwork/track';
 import { ARTWORK_SUBDIR, artwork_path, receive_image, receive_video } from '../playlists/artwork';
-import { artist_track_choices, create_album_schema, create_custom_album, set_custom_album_artwork } from './custom_albums';
+import {
+	album_track_fields_schema, artist_track_choices, create_album_schema, create_custom_album, custom_albums_query_schema, delete_custom_album, list_custom_albums,
+	set_album_tracklist, set_custom_album_artwork, tracklist_schema, upload_album_track
+} from './custom_albums';
+import { receive_upload } from '../media/upload';
 import { send_image_file } from '../playlists';
 import {
 	audit_query_schema, backpack_overview, backpack_query_schema, list_audit, remove_media, search_tracks, service_ids_batch, service_ids_batch_schema, service_ids_detail, track_detail,
@@ -139,9 +143,45 @@ admin_router.put('/albums/:id/artwork', require_disk_space, async (req, res) => 
 	}
 });
 
+/**
+ * An audio file as a new track on a custom album: multipart with a `file` part and optional `title`, `track_number`,
+ * `explicit` and `filename` fields. Encoded and stored like an app upload.
+ */
+admin_router.post('/albums/:id/tracks', require_disk_space, async (req, res) => {
+	const admin = require_user(req);
+	const incoming = path.join(config.MEDIA_DIR, '.incoming');
+	let album_id: string;
+	let upload;
+	try {
+		album_id = entity_id(String(req.params.id));
+		upload = await receive_upload(req, incoming, Math.max(config.MEDIA_MAX_BYTES, config.MEDIA_COMPRESSIBLE_MAX_BYTES));
+	} catch (err) {
+		res.setHeader('Connection', 'close');
+		throw err;
+	}
+	try {
+		const fields = parse_body(album_track_fields_schema, upload.fields);
+		res.status(201).json(await upload_album_track(admin, album_id, upload, fields, incoming));
+	} finally {
+		await rm(upload.temp_path, { force: true });
+	}
+});
+
 admin_router.use(json_body('256kb'));
 
-/** A new album an admin makes for an artist (see custom_albums). */
+admin_router.get('/custom_albums', async (req, res) => {
+	res.json(await list_custom_albums(parse_query(custom_albums_query_schema, req.query)));
+});
+
+admin_router.put('/albums/:id/tracklist', async (req, res) => {
+	res.json(await set_album_tracklist(require_user(req).id, entity_id(req.params.id), parse_body(tracklist_schema, req.body)));
+});
+
+admin_router.delete('/albums/:id', async (req, res) => {
+	res.json(await delete_custom_album(require_user(req).id, entity_id(req.params.id), req.query.with_tracks === 'true'));
+});
+
+/** A new album an admin makes (see custom_albums). */
 admin_router.post('/albums', async (req, res) => {
 	const admin = require_user(req);
 	res.status(201).json(await create_custom_album(admin.id, parse_body(create_album_schema, req.body)));

@@ -9,6 +9,7 @@ import { HttpError } from '../../core/http';
 import { resolve_redirect } from '../../core/redirects';
 import { album_views, artist_views, in_order, track_views } from '../catalog/views';
 import { process_album } from '../animated_artwork';
+import { uploaded_track_ids } from './custom_albums';
 import { AppleThrottledError } from '../animated_artwork/apple';
 
 // Spelled out: drizzle leaves columns unqualified in single-table selects, where `id` would bind to the subquery's table.
@@ -58,8 +59,8 @@ export async function album_page(raw_id: string, admin_id: string) {
 		redirected_from: id === raw_id ? null : raw_id,
 		tracks: in_order(ids, views).map(t => ({ ...t, user: undefined, ...facts.get(t.id) })),
 		animated_artwork_lookup: animated ?? null,
-		/** Made in the dashboard: takes an uploaded cover */
-		custom: custom ?? null,
+		/** Made in the dashboard: takes an uploaded cover, and its tracks can be uploaded audio (`uploaded_track_ids`) */
+		custom: custom ? { ...custom, uploaded_track_ids: await uploaded_track_ids(db, id) } : null,
 		audit
 	};
 }

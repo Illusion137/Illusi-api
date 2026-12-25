@@ -241,3 +241,25 @@ export async function encode_artwork_video(input: string, output: string, max_px
 		throw err;
 	}
 }
+
+export interface AudioTags {
+	title: string | null;
+	duration_ms: number | null;
+}
+
+/** An uploaded file's title tag (format or first stream, any case) and its length. */
+export async function audio_tags(input: string): Promise<AudioTags> {
+	const out = await run('ffprobe', [
+		'-v', 'error', '-show_entries', 'format=duration:format_tags:stream_tags', '-of', 'json', input
+	], config.MEDIA_TRANSCODE_TIMEOUT_MS);
+	const parsed = JSON.parse(out) as { format?: { duration?: string; tags?: Record<string, string> }; streams?: { tags?: Record<string, string> }[] };
+	const tags = new Map<string, string>();
+	for (const source of [parsed.streams?.[0]?.tags, parsed.format?.tags]) {
+		for (const [k, v] of Object.entries(source ?? {})) if (v.trim()) tags.set(k.toLowerCase(), v.trim());
+	}
+	const duration = parsed.format?.duration === undefined ? NaN : Number(parsed.format.duration);
+	return {
+		title: tags.get('title')?.slice(0, 256) ?? null,
+		duration_ms: Number.isFinite(duration) && duration > 0 ? Math.round(duration * 1000) : null
+	};
+}

@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
+import { AlbumDetailsEditor, AlbumTracklistEditor } from '@/components/albums/album_editor';
 import { AlbumCoverUpload } from '@/components/albums/new_album';
 import { AuditTable } from '@/components/entity/audit_table';
 import { AnimatedShape, Cover } from '@/components/entity/artwork';
@@ -17,7 +18,7 @@ import { CheckAnimated } from './check_animated';
 interface AlbumPage {
 	album: CatalogAlbum; redirected_from: string | null; tracks: CatalogTrack[]; animated_artwork_lookup: AnimatedLookup | null; audit: AuditEntry[];
 	/** Made in the dashboard */
-	custom: { artwork_id: string | null; created_by: string | null; created_at: string } | null;
+	custom: { artwork_id: string | null; created_by: string | null; created_at: string; uploaded_track_ids: string[] } | null;
 }
 
 export async function generateMetadata({ params }: PageProps<'/albums/[id]'>): Promise<Metadata> {
@@ -39,7 +40,7 @@ export default async function AlbumPageView({ params }: PageProps<'/albums/[id]'
 
 	return (
 		<>
-			<nav className="mb-3 text-[12px] text-muted-foreground">Albums / <Mono>{short_id(a.id)}</Mono></nav>
+			<nav className="mb-3 text-[12px] text-muted-foreground"><Link href="/albums" className="hover:underline">Albums</Link> / <Mono>{short_id(a.id)}</Mono></nav>
 			<header className="mb-6 flex flex-col gap-5 sm:flex-row sm:items-end">
 				<Cover thumbnails={a.thumbnails} animated={a.animated_artwork} size={176} rounded="rounded-lg" className="shadow-[0_8px_40px_-12px_rgb(0_0_0/0.6)]" />
 				<div className="min-w-0">
@@ -61,8 +62,11 @@ export default async function AlbumPageView({ params }: PageProps<'/albums/[id]'
 				</div>
 			</header>
 			<div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-				<Panel title="Tracks" flush><TrackRows tracks={d.tracks} numbered /></Panel>
+				{d.custom
+					? <AlbumTracklistEditor album_id={a.id} tracks={d.tracks} />
+					: <Panel title="Tracks" flush><TrackRows tracks={d.tracks} numbered /></Panel>}
 				<div className="space-y-4">
+					{d.custom && <AlbumDetailsEditor key={a.modified_at} album={a} uploaded_tracks={d.custom.uploaded_track_ids.length} />}
 					<Panel
 						title="Animated cover"
 						aside={look ? <Mark tone={look.status === 'found' ? 'ok' : look.status === 'failed' ? 'bad' : 'idle'}>{look.status}</Mark> : <Mark tone="idle">not looked up</Mark>}

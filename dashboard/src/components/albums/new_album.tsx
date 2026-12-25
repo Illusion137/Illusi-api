@@ -18,33 +18,53 @@ import { cn } from '@/lib/utils';
 interface Choice { id: string; title: string; duration_ms: number | null; explicit: boolean | null; album_id: string | null; album: string | null }
 type AlbumType = 'ALBUM' | 'EP' | 'SINGLE';
 
+interface PickedArtist { id: string | null; name: string }
+
 /**
- * Makes a new album for the artist: name, type, date, more artists, the artist's tracks in order and a cover. It's a
- * plain catalog album, so it shows on the artist's page in the app (albums, or singles & EPs by type).
+ * Makes a new album: name, type, date, artists (existing or new), the main artist's tracks in order and a cover. It's
+ * a plain catalog album, so it shows on the artist's page in the app (albums, or singles & EPs by type). Audio is
+ * uploaded on the album's page, where this lands.
  */
-export function NewAlbum({ artist }: { artist: { id: string; name: string } }) {
+export function NewAlbum({ artist }: { artist?: { id: string; name: string } }) {
 	const router = useRouter();
 	const [open, set_open] = useState(false);
 	const [choices, set_choices] = useState<Choice[] | null>(null);
 	const [name, set_name] = useState('');
 	const [type, set_type] = useState<AlbumType>('ALBUM');
 	const [date, set_date] = useState('');
-	const [artists, set_artists] = useState<{ id: string; name: string }[]>([artist]);
+	const [artists, set_artists] = useState<PickedArtist[]>(artist ? [artist] : []);
+	const [choices_for, set_choices_for] = useState<string | null>(null);
 	const [picked, set_picked] = useState<string[]>([]);
 	const [filter, set_filter] = useState('');
 	const [primary, set_primary] = useState(false);
 	const [cover, set_cover] = useState<File | null>(null);
 	const [busy, set_busy] = useState(false);
 
-	const begin = async () => {
-		set_open(true);
-		if (choices) return;
+	// The track picker lists the main artist's tracks, when it's one that exists.
+	const main = artists[0]?.id ?? null;
+	const load_choices = async (artist_id: string | null) => {
+		if (artist_id === choices_for) return;
+		set_choices_for(artist_id);
+		set_picked([]);
+		if (artist_id === null) {
+			set_choices([]);
+			return;
+		}
+		set_choices(null);
 		try {
-			set_choices((await admin<{ items: Choice[] }>(`/artists/${artist.id}/track_choices`)).items);
+			set_choices((await admin<{ items: Choice[] }>(`/artists/${artist_id}/track_choices`)).items);
 		} catch (err) {
 			toast.error((err as Error).message);
 			set_choices([]);
 		}
+	};
+	const begin = () => {
+		set_open(true);
+		void load_choices(main);
+	};
+	const change_artists = (next: PickedArtist[]) => {
+		set_artists(next);
+		void load_choices(next[0]?.id ?? null);
 	};
 	const by_id = useMemo(() => new Map((choices ?? []).map(c => [c.id, c])), [choices]);
 	const shown = (choices ?? []).filter(c => !picked.includes(c.id) && (!filter || c.title.toLowerCase().includes(filter.toLowerCase())));
@@ -60,7 +80,7 @@ export function NewAlbum({ artist }: { artist: { id: string; name: string } }) {
 		try {
 			const { album_id } = await admin<{ album_id: string }>('/albums', {
 				method: 'POST',
-				body: { name, album_type: type, artist_ids: artists.map(a => a.id), release_date: date || null, track_ids: picked, set_primary: primary }
+				body: { name, album_type: type, artists: artists.map(a => (a.id ? { id: a.id } : { name: a.name })), release_date: date || null, track_ids: picked, set_primary: primary }
 			});
 			if (cover) {
 				const body = new FormData();
@@ -79,10 +99,10 @@ export function NewAlbum({ artist }: { artist: { id: string; name: string } }) {
 
 	return (
 		<>
-			<Button variant="outline" size="sm" onClick={() => void begin()}><PlusIcon />New album</Button>
+			<Button variant="outline" size="sm" onClick={begin}><PlusIcon />New album</Button>
 			<Dialog open={open} onOpenChange={o => !busy && set_open(o)}>
 				<DialogContent className="sm:max-w-[760px]">
-					<DialogHeader><DialogTitle>New album for {artist.name}</DialogTitle></DialogHeader>
+					<DialogHeader><DialogTitle>{artist ? `New album for ${artist.name}` : 'New album'}</DialogTitle></DialogHeader>
 					<div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_140px_160px]">
 						<div className="grid gap-1"><Label htmlFor="album-name">Name</Label><Input id="album-name" value={name} onChange={e => set_name(e.target.value)} maxLength={256} /></div>
 						<div className="grid gap-1">
@@ -102,28 +122,30 @@ export function NewAlbum({ artist }: { artist: { id: string; name: string } }) {
 						<Label>Artists</Label>
 						<div className="flex flex-wrap items-center gap-1.5">
 							{artists.map((a, i) => (
-								<span key={a.id} className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[12px]">
-									{a.name}{i === 0 && <span className="text-muted-foreground">· main</span>}
-									{i > 0 && <button type="button" aria-label={`Remove ${a.name}`} onClick={() => set_artists(xs => xs.filter(x => x.id !== a.id))}><XIcon className="size-3" /></button>}
+								<span key={a.id ?? `new:${a.name}`} className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[12px]">
+									{a.name}
+									{a.id === null && <span className="text-brand-2">· new</span>}
+									{i === 0 && <span className="text-muted-foreground">· main</span>}
+									<button type="button" aria-label={`Remove ${a.name}`} onClick={() => change_artists(artists.filter((_, j) => j !== i))}><XIcon className="size-3" /></button>
 								</span>
 							))}
 							<div className="min-w-[220px] flex-1">
-								<EntityPicker kind="artist" placeholder="Add an artist…" onPick={(p) => {
-									if (p.id === null) toast.error('Pick an existing artist');
-									else if (!artists.some(a => a.id === p.id)) set_artists(xs => [...xs, { id: p.id!, name: p.name }]);
+								<EntityPicker kind="artist" placeholder={artists.length ? 'Add an artist…' : 'Main artist (pick, or type a new name)…'} onPick={(p) => {
+									const exists = artists.some(a => (p.id === null ? a.id === null && a.name === p.name : a.id === p.id));
+									if (!exists) change_artists([...artists, { id: p.id, name: p.name }]);
 								}} />
 							</div>
 						</div>
 					</div>
 					<div className="grid gap-3 sm:grid-cols-2">
 						<div className="grid gap-1">
-							<Label>{artist.name}&apos;s tracks</Label>
+							<Label>{artists[0] ? `${artists[0].name}'s tracks` : 'Tracks'}</Label>
 							<Input value={filter} onChange={e => set_filter(e.target.value)} placeholder="Filter…" className="h-8" />
 							<div className="h-64 overflow-y-auto rounded-md border">
 								{choices === null
 									? <p className="p-3 text-[12px] text-muted-foreground">Loading…</p>
 									: shown.length === 0
-										? <p className="p-3 text-[12px] text-muted-foreground">No tracks.</p>
+										? <p className="p-3 text-[12px] text-muted-foreground">{main ? 'No tracks.' : 'Upload audio on the album’s page once it’s made.'}</p>
 										: shown.map(c => (
 												<button key={c.id} type="button" onClick={() => set_picked(p => [...p, c.id])} className="flex w-full items-baseline gap-2 px-3 py-1.5 text-left hover:bg-accent">
 													<span className="min-w-0 flex-1 truncate">{c.title}</span>
@@ -169,11 +191,11 @@ export function NewAlbum({ artist }: { artist: { id: string; name: string } }) {
 						</label>
 					</div>
 					<p className="text-[12px] text-muted-foreground">
-						Tracks without an album get this one as their main album either way. Without a cover, the app shows the first track&apos;s artwork.
+						Tracks without an album get this one as their main album either way. Audio files, music videos and track details are added on the album&apos;s page next.
 					</p>
 					<DialogFooter>
 						<Button variant="outline" onClick={() => set_open(false)} disabled={busy}>Cancel</Button>
-						<Button onClick={() => void create()} disabled={busy || !name.trim()}>Create album</Button>
+						<Button onClick={() => void create()} disabled={busy || !name.trim() || artists.length === 0}>Create album</Button>
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>
