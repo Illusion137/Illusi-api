@@ -30,6 +30,8 @@ describe('choose_survivor', () => {
 		expect(choose_survivor([node('a', { user_data: 1, filled: 5, created_at: 10 }), base]).illusi_id).toBe('a');
 		expect(choose_survivor([node('c', { user_data: 1, filled: 5, created_at: 50 }), base]).illusi_id).toBe('b');
 		expect(compare_survivors(base, base)).toBe(0);
+		// Made in the dashboard: kept over one with more user data
+		expect(choose_survivor([node('a', { user_data: 9, created_at: 1 }), node('z', { curated: true, created_at: 99 })]).illusi_id).toBe('z');
 		expect(() => choose_survivor([])).toThrow();
 	});
 });
@@ -50,6 +52,15 @@ describe('resolve_group', () => {
 		expect(merges[0].reasons).toEqual(['cross_service_id']);
 		expect(plan.conflicts.map(c => c.status)).toEqual(['merged', 'merged']);
 		expect(review_steps(plan)).toEqual([]);
+	});
+
+	it('proposes a merge with a track made in the dashboard for review instead of merging it, keeping the dashboard one', () => {
+		const A = node('A', { ids: { isrc: 'USABC1234567' }, meta: { duration_ms: 200_000 }, user_data: 4 });
+		const B = node('B', { ids: { isrc: 'USABC1234567' }, meta: { duration_ms: 200_500 }, curated: true });
+		const merges = resolve_group({ nodes: [A, B], conflicts: [] }, T).steps.filter((s): s is MergeStep => s.type === 'merge');
+		expect(merges.map(m => [m.survivor, m.loser, m.auto])).toEqual([['B', 'A', false]]);
+		const plain = resolve_group({ nodes: [A, { ...B, curated: undefined }], conflicts: [] }, T).steps.filter((s): s is MergeStep => s.type === 'merge');
+		expect(plain.map(m => m.auto)).toEqual([true]);
 	});
 
 	it('does not auto-merge a cluster whose members contradict each other; proposes reviews instead', () => {

@@ -1,7 +1,7 @@
-import { asc, count, eq, inArray } from 'drizzle-orm';
+import { and, asc, count, eq, inArray } from 'drizzle-orm';
 import type { Executor } from '../../db';
 import {
-	albums_table, album_tracks_table, artists_table, genius_artists_table, genius_songs_table, itunes_artists_table,
+	albums_table, album_tracks_table, artists_table, audit_log_table, custom_albums_table, genius_artists_table, genius_songs_table, itunes_artists_table,
 	itunes_collections_table, itunes_tracks_table, playlist_tracks_table, service_id_conflicts_table, service_ids_table,
 	soundcloud_tracks_table, soundcloud_users_table, track_plays_table, track_vectors_table, tracks_artists_table,
 	tracks_table, user_tracks_table
@@ -107,6 +107,14 @@ export async function load_nodes(ex: Executor, ids: readonly string[] | null): P
 	add_counts(await in_chunks(track_ids, c => ex.select({ id: user_tracks_table.track_id, n: count() }).from(user_tracks_table).where(inArray(user_tracks_table.track_id, c)).groupBy(user_tracks_table.track_id)));
 	add_counts(await in_chunks(track_ids, c => ex.select({ id: playlist_tracks_table.track_id, n: count() }).from(playlist_tracks_table).where(inArray(playlist_tracks_table.track_id, c)).groupBy(playlist_tracks_table.track_id)));
 	add_counts(await in_chunks(track_ids, c => ex.select({ id: track_plays_table.track_id, n: count() }).from(track_plays_table).where(inArray(track_plays_table.track_id, c)).groupBy(track_plays_table.track_id)));
+
+	// Albums made in the dashboard and the tracks uploaded to them (custom_albums.ts)
+	const curated = new Set([
+		...(await in_chunks(albums.map(a => a.id), c => ex.select({ id: custom_albums_table.album_id }).from(custom_albums_table)
+			.where(inArray(custom_albums_table.album_id, c)))).map(r => r.id),
+		...(await in_chunks(track_ids, c => ex.selectDistinct({ id: audit_log_table.entity_id }).from(audit_log_table)
+			.where(and(eq(audit_log_table.entity_table, 'tracks_table'), inArray(audit_log_table.entity_id, c), eq(audit_log_table.action, 'admin_album_track_upload'))))).map(r => r.id)
+	]);
 
 	const kind_of = new Map<string, EntityKind>();
 	for (const t of tracks) kind_of.set(t.id, 'track');
@@ -221,6 +229,7 @@ export async function load_nodes(ex: Executor, ids: readonly string[] | null): P
 			meta,
 			facets,
 			user_data: user_data.get(row.illusi_id) ?? 0,
+			...(curated.has(row.illusi_id) ? { curated: true } : {}),
 			filled: Object.keys(node_ids).length + entity_filled,
 			vector: null
 		};

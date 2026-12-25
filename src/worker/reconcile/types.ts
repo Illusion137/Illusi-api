@@ -41,6 +41,8 @@ export interface ReconcileNode {
 	facets: Facet[];
 	/** Library, playlist and play rows referencing it. */
 	user_data: number;
+	/** Made in the dashboard (a custom album, or a track uploaded to one): never merged without review, and kept over the other. */
+	curated?: boolean;
 	/** Filled `service_ids_table` columns plus filled entity columns. */
 	filled: number;
 	vector?: readonly number[] | null;

@@ -111,7 +111,9 @@ export function resolve_group(group: GroupInput, t: Thresholds): GroupPlan {
 			if (a.kind !== b.kind || a.kind === 'unknown') continue;
 			const e = pair_evidence(a, b, claims.get(a.illusi_id)!, claims.get(b.illusi_id)!, t);
 			evidence.push(e);
-			decisions.set(pair_key(a.illusi_id, b.illusi_id), decide_pair(e, t));
+			const decision = decide_pair(e, t);
+			// What an admin made in the dashboard is theirs to merge: proposed for review, never merged unasked.
+			decisions.set(pair_key(a.illusi_id, b.illusi_id), decision === 'merge' && (a.curated || b.curated) ? 'review' : decision);
 		}
 	}
 
