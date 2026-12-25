@@ -167,6 +167,10 @@ export async function track_views(ex: Executor, user_id: string, track_ids: read
 	]);
 
 	const parts = common_parts(rows);
+	const album_covers = await album_thumbnails(ex, rows.tracks.flatMap((t) => {
+		const own = parts(t.id);
+		return t.album_id && own.thumbnails.length === 0 && !own.itunes?.artwork_url ? [t.album_id] : [];
+	}));
 	const credits = group(
 		[...rows.tracks_artists].sort((a, b) => a.created_at.getTime() - b.created_at.getTime() || a.artist_id.localeCompare(b.artist_id)),
 		r => r.track_id
@@ -191,6 +195,7 @@ export async function track_views(ex: Executor, user_id: string, track_ids: read
 			album: track.album_id ? (album_by_id.get(track.album_id) ?? null) : null,
 			track_number: (listings.find(l => l.album_id === track.album_id) ?? listings[0])?.track_number ?? null,
 			...parts(track.id),
+			...(track.album_id && album_covers.has(track.album_id) ? { thumbnails: album_covers.get(track.album_id)! } : {}),
 			sample_data: samples.get(track.id) ?? null,
 			producers: (producers.get(track.id) ?? []).map(p => ({ id: p.producer_id, name: p.name })),
 			has_media: media_by_track.has(track.id),
@@ -211,6 +216,18 @@ export async function track_views(ex: Executor, user_id: string, track_ids: read
 		});
 	}
 	return out;
+}
+
+/**
+ * For tracks with no artwork of their own (tracks uploaded to a custom album): their album's own thumbnails. Only
+ * the album's own, never ones it borrows from a track, so the two never point at each other.
+ */
+async function album_thumbnails(ex: Executor, album_ids: readonly string[]): Promise<Map<string, ViewThumbnail[]>> {
+	const ids = [...new Set(album_ids)];
+	if (ids.length === 0) return new Map();
+	const rows = await ex.select({ id: thumbnails_table.id, url: thumbnails_table.url, width: thumbnails_table.width, height: thumbnails_table.height })
+		.from(thumbnails_table).where(inArray(thumbnails_table.id, ids));
+	return new Map([...group(rows, r => r.id!)].map(([id, list]) => [id, sort_thumbnails(list)]));
 }
 
 /** For albums with no artwork of their own: the thumbnails of their earliest track that has some */

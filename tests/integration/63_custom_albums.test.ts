@@ -122,6 +122,15 @@ describe('custom albums', () => {
 		const artist_id = detail.body.album.artist.id as string;
 		expect(detail.body.tracks.every((t: { has_media: boolean; artists: { id: string }[] }) => t.has_media && t.artists[0]?.id === artist_id)).toBe(true);
 		expect(detail.body.tracks[1].explicit).toBe(true);
+
+		// Uploaded tracks have no artwork of their own: they show the album's cover once it has one
+		expect(detail.body.tracks[0].thumbnails).toEqual([]);
+		const before = (await api('GET', `/tracks/${first.body.track_id}`, { token: user.access_token })).body.modified_at as string;
+		const cover = await upload_cover(album_id, png(64));
+		const track = (await api('GET', `/tracks/${first.body.track_id}`, { token: user.access_token })).body;
+		expect(track.thumbnails).toEqual([{ url: cover.body.url, width: 64, height: 64 }]);
+		expect(new Date(track.modified_at).getTime()).toBeGreaterThan(new Date(before).getTime());
+		expect((await api('GET', `/albums/${album_id}`, { token: user.access_token })).body.tracks.every((t: { thumbnails: unknown[] }) => t.thumbnails.length === 1)).toBe(true);
 		expect((await api('GET', `/artists/${artist_id}/albums?limit=100`, { token: user.access_token })).body.items.map((a: { id: string }) => a.id)).toContain(album_id);
 
 		// Reorder and drop the middle one

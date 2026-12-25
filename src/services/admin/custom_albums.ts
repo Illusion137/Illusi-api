@@ -128,6 +128,8 @@ export async function set_custom_album_artwork(admin_id: string, raw_id: string,
 			await tx.update(custom_albums_table).set({ artwork_id }).where(eq(custom_albums_table.album_id, album_id));
 			if (row.artwork_id) await tx.delete(thumbnails_table).where(eq(thumbnails_table.url, album_artwork_url(row.artwork_id)));
 			await upsert_thumbnails(tx, album_id, [{ url: album_artwork_url(artwork_id), width, height }]);
+			// Its tracks without artwork of their own show the cover (track_views), so clients holding them pull them again.
+			await tx.update(tracks_table).set({ modified_at: new Date() }).where(eq(tracks_table.album_id, album_id));
 			await tx.update(albums_table).set({ modified_at: new Date() }).where(eq(albums_table.id, album_id));
 			await write_audit(tx, {
 				action: 'admin_album_artwork', actor: 'admin', actor_user_id: admin_id, entity_table: 'albums_table', entity_id: album_id,
